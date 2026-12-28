@@ -58,6 +58,22 @@ class PoolSnapshot {
     ],
   );
 
+  /// This table on its way to [next], [share] of the way there.
+  PoolSnapshot towards(PoolSnapshot next, double share) => PoolSnapshot(
+    balls: <BallSnapshot>[
+      for (final (i, ball) in balls.indexed)
+        if (ball.pocketed)
+          ball
+        else
+          BallSnapshot(
+            id: ball.id,
+            x: ball.x + (next.balls[i].x - ball.x) * share,
+            y: ball.y + (next.balls[i].y - ball.y) * share,
+            pocketed: false,
+          ),
+    ],
+  );
+
   @override
   bool operator ==(Object other) {
     if (other is! PoolSnapshot) return false;

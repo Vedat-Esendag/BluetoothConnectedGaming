@@ -50,6 +50,8 @@ class PoolGameState {
     this.lastFoul,
     this.ballInHand = false,
     this.pocketed = const <int>{},
+    this.isBreak = false,
+    this.gamesWon = const <PoolPlayer, int>{},
   });
 
   /// Whose turn it is to shoot.
@@ -69,6 +71,19 @@ class PoolGameState {
 
   /// Every object ball that is down.
   final Set<int> pocketed;
+
+  /// Whether the next shot is the break. The breaker may place the cue ball
+  /// behind the head string first.
+  final bool isBreak;
+
+  /// How many games each player has won since they sat down, this one included.
+  final Map<PoolPlayer, int> gamesWon;
+
+  /// How many games [player] has won.
+  int gamesWonBy(PoolPlayer player) => gamesWon[player] ?? 0;
+
+  /// Whether the player to shoot may move the cue ball first.
+  bool get mayPlaceCue => !isGameOver && (ballInHand || isBreak);
 
   /// The balls [player] still has to pot, lowest first: their group, then the
   /// 8-ball once the group is cleared. Null while the table is open.
@@ -94,7 +109,11 @@ class PoolGameState {
       other.winner == winner &&
       other.lastFoul == lastFoul &&
       other.ballInHand == ballInHand &&
+      other.isBreak == isBreak &&
       setEquals(other.pocketed, pocketed) &&
+      PoolPlayer.values.every(
+        (player) => other.gamesWonBy(player) == gamesWonBy(player),
+      ) &&
       mapEquals(other.groups, groups);
 
   @override
@@ -103,6 +122,9 @@ class PoolGameState {
     winner,
     lastFoul,
     ballInHand,
+    isBreak,
+    gamesWonBy(PoolPlayer.one),
+    gamesWonBy(PoolPlayer.two),
     groups[PoolPlayer.one],
     groups[PoolPlayer.two],
     Object.hashAllUnordered(pocketed),
@@ -112,7 +134,7 @@ class PoolGameState {
   String toString() =>
       'PoolGameState(currentPlayer: $currentPlayer, winner: $winner, '
       'groups: $groups, lastFoul: $lastFoul, ballInHand: $ballInHand, '
-      'pocketed: $pocketed)';
+      'pocketed: $pocketed, isBreak: $isBreak, gamesWon: $gamesWon)';
 }
 
 /// What happened during one completed shot, as observed by the simulation.
@@ -149,9 +171,13 @@ class ShotOutcome {
 /// shot is called, a weak break is not penalised, an 8-ball potted on the break
 /// is spotted and play goes on, and every foul gives ball in hand anywhere.
 class PoolRulesEngine {
-  /// A new game, opened by [breaker].
-  PoolRulesEngine({PoolPlayer breaker = PoolPlayer.one})
-    : _currentPlayer = breaker;
+  /// A new game, opened by [breaker], between players who have already won
+  /// [gamesWon].
+  PoolRulesEngine({
+    PoolPlayer breaker = PoolPlayer.one,
+    Map<PoolPlayer, int> gamesWon = const <PoolPlayer, int>{},
+  }) : _currentPlayer = breaker,
+       _gamesWon = Map<PoolPlayer, int>.of(gamesWon);
 
   /// The id of the 8-ball.
   static const int eightBall = 8;
@@ -161,6 +187,8 @@ class PoolRulesEngine {
 
   final Set<int> _pocketed = <int>{};
   final Map<PoolPlayer, BallGroup> _groups = <PoolPlayer, BallGroup>{};
+
+  final Map<PoolPlayer, int> _gamesWon;
 
   PoolPlayer _currentPlayer;
   PoolPlayer? _winner;
@@ -176,10 +204,9 @@ class PoolRulesEngine {
     lastFoul: _lastFoul,
     ballInHand: _ballInHand,
     pocketed: Set<int>.unmodifiable(_pocketed),
+    isBreak: _isBreak,
+    gamesWon: Map<PoolPlayer, int>.unmodifiable(_gamesWon),
   );
-
-  /// Whether the next shot is the break: nothing has struck the rack yet.
-  bool get isBreak => _isBreak;
 
   /// Whether [player] has cleared their group and may shoot the 8-ball.
   bool isOnTheEightBall(PoolPlayer player) {
@@ -207,9 +234,11 @@ class PoolRulesEngine {
     // the last group ball and the 8-ball in one shot is a loss: the group was
     // not clear when the 8 went down.
     if (outcome.pocketed.contains(eightBall) && !wasBreak) {
-      _winner = wasOnEightBall && foul == null
+      final winner = wasOnEightBall && foul == null
           ? _currentPlayer
           : _currentPlayer.other;
+      _winner = winner;
+      _gamesWon.update(winner, (games) => games + 1, ifAbsent: () => 1);
       _lastFoul = foul;
       _ballInHand = false;
       return;

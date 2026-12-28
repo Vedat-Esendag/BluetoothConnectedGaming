@@ -48,16 +48,25 @@ class PoolPainter {
   );
 
   /// The line of a shot up to its first contact, and the cue drawn back by its
-  /// power. [strikeProgress] runs from 0 to 1 as the released cue swings in.
+  /// power. An opponent's cue has no line: that is theirs to judge.
+  ///
+  /// [strikeProgress] runs from 0 to 1 as the released cue swings in, and on to
+  /// 2 as it follows through, after which nothing is drawn.
   void paintAim(
     PoolSnapshot snapshot,
     ShotCommand? aim, {
     required double strikeProgress,
+    bool isOpponent = false,
   }) {
     if (aim == null) return;
     final preview = AimPreview.trace(snapshot, aim.angle);
     if (preview == null) return;
     final start = _viewport.toScreen(preview.startX, preview.startY);
+    if (!isOpponent && strikeProgress < 1) _paintGuide(preview, start);
+    _paintCue(start, aim, 1 - strikeProgress.clamp(0.0, 1.0));
+  }
+
+  void _paintGuide(AimPreview preview, Offset start) {
     final end = _viewport.toScreen(preview.endX, preview.endY);
     final line = _line(_guide);
 
@@ -77,7 +86,6 @@ class PoolPainter {
       );
       _canvas.drawLine(ahead(3.4), ahead(8), line);
     }
-    _paintCue(start, aim, 1 - strikeProgress.clamp(0.0, 1.0));
   }
 
   Offset _screen(Offset table) => _viewport.toScreen(table.dx, table.dy);

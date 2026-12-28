@@ -1,4 +1,5 @@
 import 'package:bluetooth_connected_gaming/games/pool/pool_hud.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_power_control.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -121,12 +122,19 @@ void main() {
             ),
             onRematch: () {},
             onLeave: () {},
-            power: 0.604,
+            canShoot: true,
           ),
         ),
       );
-      expect(find.text('60%'), findsOneWidget);
+      expect(find.textContaining('Foul'), findsOneWidget);
+
+      final bar = tester.getRect(find.byType(PoolPowerControl));
+      final finger = await tester.startGesture(bar.center);
+      await finger.moveBy(Offset(-bar.width, 0));
+      await tester.pump();
+      expect(find.text('100%'), findsOneWidget);
       expect(find.textContaining('Foul'), findsNothing);
+      await finger.up();
     });
 
     testWidgets('says why a game was lost', (tester) async {

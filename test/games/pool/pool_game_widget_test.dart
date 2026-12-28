@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game_widget.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_power_control.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_tip_control.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
@@ -27,41 +29,81 @@ void main() {
     expect(find.textContaining('Player 1'), findsOneWidget);
   });
 
-  testWidgets('a short drag never shoots; a real one does', (tester) async {
+  PoolGame gameIn(WidgetTester tester) => tester
+      .widget<GameWidget<PoolGame>>(find.byType(GameWidget<PoolGame>))
+      .game!;
+
+  testWidgets('only a real pull shoots', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: PoolGameWidget()));
     await tester.pump();
-    final game = tester
-        .widget<GameWidget<PoolGame>>(find.byType(GameWidget<PoolGame>))
-        .game!;
-    const start = Offset(300, 300);
+    final game = gameIn(tester);
+    final bar = tester.getCenter(find.byType(PoolPowerControl));
 
-    // A stray touch.
-    await tester.dragFrom(start, const Offset(0, 22));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(game.isMoving, isFalse);
+    Future<void> expectNoShot(String reason) async {
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(game.isMoving, isFalse, reason: reason);
+      expect(game.canShoot, isTrue, reason: reason);
+      expect(game.power, 0, reason: reason);
+    }
 
-    // Pulled back, then returned to where it began: cancelled.
-    final gesture = await tester.startGesture(start);
-    await gesture.moveBy(const Offset(-120, 0));
-    expect(game.aim, isNotNull);
-    await gesture.moveBy(const Offset(120, 0));
-    expect(game.aim, isNull);
-    await gesture.up();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(game.isMoving, isFalse);
+    await tester.dragFrom(bar, const Offset(-25, 0));
+    await expectNoShot('a stray touch');
 
-    // Interrupted by the system while aiming.
-    final interrupted = await tester.startGesture(start);
-    await interrupted.moveBy(const Offset(-120, 0));
-    expect(game.aim, isNotNull);
+    final cancelled = await tester.startGesture(bar);
+    await cancelled.moveBy(const Offset(-200, 0));
+    expect(game.power, greaterThan(0));
+    await cancelled.moveBy(const Offset(200, 0));
+    await cancelled.up();
+    await expectNoShot('pushed home again');
+
+    final interrupted = await tester.startGesture(bar);
+    await interrupted.moveBy(const Offset(-200, 0));
     await interrupted.cancel();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(game.isMoving, isFalse);
+    await expectNoShot('interrupted by the system');
 
-    await tester.dragFrom(start, const Offset(-120, 0));
+    await tester.dragFrom(bar, const Offset(-200, 0));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));
     expect(game.isMoving, isTrue);
+  });
+
+  testWidgets('dragging the table aims, tapping points, and neither shoots', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: PoolGameWidget()));
+    await tester.pump();
+    final game = gameIn(tester);
+    final before = game.aim!.angle;
+
+    // Even the first pixel counts, because fine aiming is made of those.
+    final finger = await tester.startGesture(
+      game.viewport.toScreen(3, 3),
+    );
+    await finger.moveBy(const Offset(0, -1));
+    final nudged = game.aim!.angle;
+    expect(nudged, isNot(before));
+    expect(nudged, closeTo(before, 0.01));
+    await finger.moveBy(const Offset(0, -40));
+    await finger.up();
+    expect((game.aim!.angle - before).abs(), greaterThan(0.02));
+
+    await tester.tapAt(game.viewport.toScreen(-5, 3));
+    expect(game.aim!.angle, closeTo(math.pi / 2, 0.02));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(game.isMoving, isFalse);
+  });
+
+  testWidgets('the cue ball can be carried before the break', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: PoolGameWidget()));
+    await tester.pump();
+    final game = gameIn(tester);
+    final cue = game.snapshot.balls.first;
+    await tester.dragFrom(
+      game.viewport.toScreen(cue.x, cue.y),
+      game.viewport.toScreen(-7, 2) - game.viewport.toScreen(cue.x, cue.y),
+    );
+    expect(game.snapshot.balls.first.x, closeTo(-7, 0.01));
+    expect(game.snapshot.balls.first.y, closeTo(2, 0.01));
   });
 
   testWidgets('the tip control sets spin and tops out at its edge', (

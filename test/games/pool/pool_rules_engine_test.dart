@@ -26,7 +26,7 @@ void main() {
   group('opening state', () {
     test('player one shoots at an open table', () {
       rules = PoolRulesEngine();
-      expect(rules.isBreak, isTrue);
+      expect(rules.state.isBreak, isTrue);
       expect(rules.state.currentPlayer, PoolPlayer.one);
       expect(rules.state.isTableOpen, isTrue);
       expect(rules.state.winner, isNull);
@@ -70,10 +70,10 @@ void main() {
 
     test('is still to come if the rack was missed', () {
       rules.applyShot(shot(firstBallStruck: null));
-      expect(rules.isBreak, isTrue);
+      expect(rules.state.isBreak, isTrue);
 
       rules.applyShot(shot());
-      expect(rules.isBreak, isFalse);
+      expect(rules.state.isBreak, isFalse);
     });
 
     test('can be given to either player', () {

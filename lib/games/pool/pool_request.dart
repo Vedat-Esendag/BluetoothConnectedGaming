@@ -15,12 +15,24 @@ class ShotRequest extends PoolRequest {
   final ShotCommand shot;
 }
 
-/// Place the cue ball, with ball in hand.
+/// Show the host how the shot is being lined up. Changes nothing in the game.
+class AimRequest extends PoolRequest {
+  const AimRequest(this.shot);
+
+  final ShotCommand shot;
+}
+
+/// Place the cue ball, with ball in hand or for the break.
 class PlaceCueRequest extends PoolRequest {
   const PlaceCueRequest(this.x, this.y);
 
   final double x;
   final double y;
+}
+
+/// Send the table as it is, for a joiner whose screen has only just opened.
+class SyncRequest extends PoolRequest {
+  const SyncRequest();
 }
 
 /// Play again, once a game is over.

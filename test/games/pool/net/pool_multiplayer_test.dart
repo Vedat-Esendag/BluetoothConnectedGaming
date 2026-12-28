@@ -2,12 +2,15 @@ import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_net_codec.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_network_binding.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_frame.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_playback.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_request.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_simulation.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_table_event.dart';
 import 'package:bluetooth_connected_gaming/games/pool/shot_command.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,6 +24,24 @@ void _tick(List<PoolGame> games, {int frames = 1}) {
     }
   }
 }
+
+/// The opening table as the host would send it.
+PoolFrame _frame(
+  PoolSnapshot snapshot,
+  PoolGameState gameState, {
+  bool moving = false,
+  PoolCue? cue,
+  double ballHit = 0,
+  double cushionHit = 0,
+}) => PoolFrame(
+  clock: 1.5,
+  snapshot: snapshot,
+  gameState: gameState,
+  moving: moving,
+  cue: cue,
+  ballHit: ballHit,
+  cushionHit: cushionHit,
+);
 
 void main() {
   group('two devices over a loopback link', () {
@@ -80,8 +101,10 @@ void main() {
 
     test('the client renders the ball positions the host simulates', () async {
       hostGame.shoot(const ShotCommand(angle: 0, power: 0.8));
-      _tick(<PoolGame>[hostGame, clientGame], frames: 30);
-      await pumpEventQueue();
+      for (var i = 0; i < 30; i++) {
+        _tick(<PoolGame>[hostGame, clientGame]);
+        await pumpEventQueue();
+      }
 
       final hostBalls = hostGame.snapshot.balls;
       final clientBalls = clientGame.snapshot.balls;
@@ -111,6 +134,7 @@ void main() {
       hostGame.shoot(const ShotCommand(angle: 0.4, power: 0.05));
       _tick(<PoolGame>[hostGame], frames: 600);
       await pumpEventQueue();
+      _tick(<PoolGame>[clientGame], frames: 20);
       expect(hostGame.gameState.currentPlayer, PoolPlayer.two);
 
       final clientBefore = clientGame.snapshot;
@@ -136,6 +160,7 @@ void main() {
       hostGame.shoot(const ShotCommand(angle: 0.4, power: 0.05));
       _tick(<PoolGame>[hostGame], frames: 600);
       await pumpEventQueue();
+      _tick(<PoolGame>[clientGame], frames: 20);
 
       expect(hostGame.gameState.currentPlayer, PoolPlayer.two);
       expect(clientGame.gameState.currentPlayer, PoolPlayer.two);
@@ -156,17 +181,71 @@ void main() {
       expect(hostGame.snapshot, before);
     });
 
+    test('the joiner sees the host aim, pull back and shoot', () async {
+      final events = <PoolTableEvent>[];
+      clientGame.onTableEvent = events.add;
+      hostGame
+        ..turnAim(0.02)
+        ..power = 0.7;
+      _tick(<PoolGame>[hostGame], frames: 3);
+      await pumpEventQueue();
+      hostGame.strike();
+      for (var i = 0; i < 700; i++) {
+        _tick(<PoolGame>[hostGame, clientGame]);
+        await pumpEventQueue();
+      }
+      expect(events.first.kind, PoolTableEventKind.cueStrike);
+      expect(events.first.strength, closeTo(0.7, 0.001));
+      final kinds = events.map((event) => event.kind).toSet();
+      expect(kinds, contains(PoolTableEventKind.ballHit));
+      expect(kinds, contains(PoolTableEventKind.cushionHit));
+      expect(
+        events.where((e) => e.kind == PoolTableEventKind.cueStrike),
+        hasLength(1),
+      );
+      expect(clientGame.gameState, hostGame.gameState);
+    });
+
+    test('balls glide between frames instead of jumping', () {
+      final rack = PoolSimulation().snapshot();
+      PoolFrame at(double clock, double x) => PoolFrame(
+        clock: clock,
+        snapshot: rack.withCueAt(x, 0),
+        gameState: const PoolGameState(currentPlayer: PoolPlayer.one),
+        moving: true,
+      );
+      final playback = PoolPlayback();
+      var shown = rack;
+      final path = <double>[];
+      for (var tick = 0; tick < 60; tick++) {
+        // Ten table units a second, sent every other tick, one in five lost.
+        if (tick.isEven && tick % 10 != 6) {
+          playback.add(at(1 + tick / 60, -5 + tick / 6));
+        }
+        for (final frame in playback.advance(1 / 60)) {
+          shown = frame.snapshot;
+        }
+        path.add(playback.between(shown).balls.first.x);
+      }
+      for (var i = 15; i < path.length; i++) {
+        expect(path[i] - path[i - 1], closeTo(1 / 6, 0.05), reason: 'tick $i');
+      }
+    });
+
     /// The host taps the cue ball a little way, which is a foul: it hits
     /// nothing, and hands the joiner ball in hand.
     Future<void> hostFouls() async {
       hostGame.shoot(const ShotCommand(angle: 0.4, power: 0.05));
       _tick(<PoolGame>[hostGame], frames: 600);
       await pumpEventQueue();
+      _tick(<PoolGame>[clientGame], frames: 20);
     }
 
     Future<void> settle() async {
-      await pumpEventQueue();
-      _tick(<PoolGame>[hostGame, clientGame], frames: 20);
+      for (var i = 0; i < 4; i++) {
+        await pumpEventQueue();
+        _tick(<PoolGame>[hostGame, clientGame], frames: 10);
+      }
       await pumpEventQueue();
     }
 
@@ -189,22 +268,23 @@ void main() {
       expect(clientGame.canShoot, isTrue);
     });
 
-    test('a carried cue ball stops at the last clear spot', () async {
+    test('a cue ball carried for the break stops at the line', () async {
       await hostFouls();
       final cue = clientGame.snapshot.balls.first;
       final apex = clientGame.snapshot.balls[1];
       clientGame
         ..startPlacing(cue.x, cue.y)
-        ..movePlacing(2, 0)
+        ..movePlacing(-7, 0)
         ..movePlacing(apex.x, apex.y)
         ..endPlacing();
-      expect(clientGame.snapshot.balls.first.x, 2);
+      // Nothing has touched the rack yet, so it is still a break.
+      expect(clientGame.snapshot.balls.first.x, PoolTable.headString);
     });
 
-    test('the cue ball cannot be placed without ball in hand', () async {
+    test('the cue ball cannot be placed out of turn', () async {
       final before = hostGame.snapshot;
       final cue = before.balls.first;
-      expect(hostGame.startPlacing(cue.x, cue.y), isFalse);
+      expect(clientGame.startPlacing(cue.x, cue.y), isFalse);
 
       hostGame.applyRemoteRequest(const PlaceCueRequest(-7, 3));
       expect(hostGame.snapshot, before);
@@ -315,8 +395,8 @@ void main() {
       final snapshot = openingSnapshot();
       const gameState = PoolGameState(currentPlayer: PoolPlayer.two);
 
-      final decoded = decodePoolState(
-        encodePoolState(snapshot, gameState, moving: false),
+      final decoded = decodePoolFrame(
+        encodePoolFrame(_frame(snapshot, gameState)),
       );
 
       expect(decoded, isNotNull);
@@ -335,25 +415,24 @@ void main() {
         currentPlayer: PoolPlayer.one,
         winner: PoolPlayer.two,
       );
-      final decoded = decodePoolState(
-        encodePoolState(openingSnapshot(), gameState, moving: false),
+      final decoded = decodePoolFrame(
+        encodePoolFrame(_frame(openingSnapshot(), gameState)),
       );
       expect(decoded!.gameState.winner, PoolPlayer.two);
     });
 
     group('rejects a hostile state frame', () {
-      Map<String, Object?> validPayload() => encodePoolState(
-        openingSnapshot(),
-        const PoolGameState(
-          currentPlayer: PoolPlayer.one,
+      Map<String, Object?> validPayload() => encodePoolFrame(
+        _frame(
+          openingSnapshot(),
+          const PoolGameState(currentPlayer: PoolPlayer.one),
         ),
-        moving: false,
       );
 
       test('with the wrong number of coordinates', () {
         final payload = validPayload()
           ..[PoolWireKeys.positions] = <double>[1, 2, 3];
-        expect(decodePoolState(payload), isNull);
+        expect(decodePoolFrame(payload), isNull);
       });
 
       test('with a non-finite coordinate', () {
@@ -364,7 +443,7 @@ void main() {
             'NaN',
             for (var i = 1; i < poolBallCount * 2; i++) 0.0,
           ];
-        expect(decodePoolState(payload), isNull);
+        expect(decodePoolFrame(payload), isNull);
       });
 
       test('with a ball far off the table', () {
@@ -373,16 +452,16 @@ void main() {
         ];
         positions[0] = 99999;
         final payload = validPayload()..[PoolWireKeys.positions] = positions;
-        expect(decodePoolState(payload), isNull);
+        expect(decodePoolFrame(payload), isNull);
       });
 
       test('with a bogus pocketed mask', () {
         expect(
-          decodePoolState(validPayload()..[PoolWireKeys.pocketed] = -1),
+          decodePoolFrame(validPayload()..[PoolWireKeys.pocketed] = -1),
           isNull,
         );
         expect(
-          decodePoolState(
+          decodePoolFrame(
             validPayload()..[PoolWireKeys.pocketed] = 1 << 40,
           ),
           isNull,
@@ -391,11 +470,11 @@ void main() {
 
       test('with a player index that does not exist', () {
         expect(
-          decodePoolState(validPayload()..[PoolWireKeys.turn] = 7),
+          decodePoolFrame(validPayload()..[PoolWireKeys.turn] = 7),
           isNull,
         );
         expect(
-          decodePoolState(validPayload()..[PoolWireKeys.winner] = 7),
+          decodePoolFrame(validPayload()..[PoolWireKeys.winner] = 7),
           isNull,
         );
       });
@@ -409,7 +488,44 @@ void main() {
         ]) {
           for (final bad in <Object?>[99, -1, 'yes', null]) {
             expect(
-              decodePoolState(validPayload()..[key] = bad),
+              decodePoolFrame(validPayload()..[key] = bad),
+              isNull,
+              reason: '$key: $bad',
+            );
+          }
+        }
+      });
+
+      test('with a score, clock, cue or hit that cannot be', () {
+        final cases = <String, List<Object?>>{
+          PoolWireKeys.isBreak: <Object?>[1, null],
+          PoolWireKeys.gamesWon: <Object?>[
+            null,
+            3,
+            <int>[1],
+            <int>[-1, 0],
+            <int>[0, 1 << 50],
+            <Object>[0, 'x'],
+          ],
+          PoolWireKeys.clock: <Object?>[null, -1, 1 << 50, 1.5, 'now'],
+          PoolWireKeys.cue: <Object?>[
+            null,
+            <Object>[0, 0, 0, 0],
+            <Object>[0, 0, 0, 0, 1],
+            <Object>['a', 0, 0, 0, true],
+            <Object>[1e300, 0, 0, 0, true],
+          ],
+          PoolWireKeys.hits: <Object?>[
+            null,
+            <int>[1],
+            <int>[0, 101],
+            <Object>[0.5, 1],
+          ],
+        };
+        for (final MapEntry(:key, :value) in cases.entries) {
+          for (final bad in value) {
+            expect(
+              decodePoolFrame(validPayload()..[key] = bad),
               isNull,
               reason: '$key: $bad',
             );
@@ -418,7 +534,7 @@ void main() {
       });
 
       test('that is missing entirely', () {
-        expect(decodePoolState(const <String, Object?>{}), isNull);
+        expect(decodePoolFrame(const <String, Object?>{}), isNull);
       });
     });
 
@@ -432,11 +548,32 @@ void main() {
         lastFoul: PoolFoul.noRail,
         ballInHand: true,
       );
-      final decoded = decodePoolState(
-        encodePoolState(openingSnapshot(), gameState, moving: true),
+      final decoded = decodePoolFrame(
+        encodePoolFrame(_frame(openingSnapshot(), gameState, moving: true)),
       )!;
       expect(decoded.gameState, gameState);
       expect(decoded.moving, isTrue);
+    });
+
+    test('round-trips the score, the cue, the clock and hits', () {
+      const gameState = PoolGameState(
+        currentPlayer: PoolPlayer.one,
+        isBreak: true,
+        gamesWon: <PoolPlayer, int>{PoolPlayer.one: 2, PoolPlayer.two: 11},
+      );
+      const cue = PoolCue(
+        ShotCommand(angle: -1.23456, power: 0.5, side: 1),
+        released: true,
+      );
+      final decoded = decodePoolFrame(
+        encodePoolFrame(
+          _frame(openingSnapshot(), gameState, cue: cue, cushionHit: 0.25),
+        ),
+      )!;
+      expect(decoded.gameState, gameState);
+      expect(decoded.cue, cue);
+      expect(decoded.clock, 1.5);
+      expect((decoded.ballHit, decoded.cushionHit), (0, 0.25));
     });
 
     group('requests', () {
@@ -462,6 +599,18 @@ void main() {
         expect(
           decodePoolRequest(encodePoolRequest(const RematchRequest())),
           isA<RematchRequest>(),
+        );
+        expect(
+          decodePoolRequest(encodePoolRequest(const SyncRequest())),
+          isA<SyncRequest>(),
+        );
+        expect(
+          decodePoolRequest(
+            encodePoolRequest(
+              const AimRequest(ShotCommand(angle: 2, power: 0)),
+            ),
+          ),
+          isA<AimRequest>(),
         );
       });
 

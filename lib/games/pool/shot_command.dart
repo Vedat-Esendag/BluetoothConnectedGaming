@@ -32,10 +32,6 @@ class ShotCommand {
   /// As [side], from -1 at the bottom (draw) to 1 at the top (follow).
   final double height;
 
-  /// This shot struck at a different point on the cue ball.
-  ShotCommand struckAt({required double side, required double height}) =>
-      ShotCommand(angle: angle, power: power, side: side, height: height);
-
   @override
   bool operator ==(Object other) =>
       other is ShotCommand &&

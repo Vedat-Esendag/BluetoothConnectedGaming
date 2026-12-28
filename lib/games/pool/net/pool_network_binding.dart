@@ -1,13 +1,13 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:bluetooth_connected_gaming/core/peer_message.dart';
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_net_codec.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_frame.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_request.dart';
-import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
-import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
 import 'package:flutter/foundation.dart';
 
 /// Connects a [PoolGame] to a live [GameSession] (#14, #20, #21).
@@ -22,14 +22,15 @@ import 'package:flutter/foundation.dart';
 /// a few hundred bytes and a BLE link at an unnegotiated MTU moves roughly 20
 /// bytes a packet. Broadcasting every step would queue frames faster than the
 /// radio drains them and the client would fall progressively further behind.
-/// The host therefore sends at most [broadcastHz] times a second while the
-/// table is moving, and always sends the frame that ends a shot so the two
-/// devices agree on the final position and whose turn it is.
+/// The host therefore sends at most [broadcastHz] times a second, and only when
+/// something has changed. It never holds back the frame that starts or ends a
+/// shot, so the two devices agree on the final position and whose turn it is.
+/// `PoolPlayback` fills in the movement between frames.
 class PoolNetworkBinding {
   PoolNetworkBinding({
     required GameSession session,
     required PoolGame game,
-    this.broadcastHz = 20,
+    this.broadcastHz = 30,
   }) : _session = session,
        _game = game {
     _incomingSub = _session.transport.incoming.listen(
@@ -43,14 +44,16 @@ class PoolNetworkBinding {
 
     if (_session.isHost) {
       _game
-        ..onAuthoritativeState = _onHostState
-        ..onDiscontinuity = () => _forceNextBroadcast = true;
+        ..onFrame = _onHostFrame
+        ..onResync = () => _forceNextBroadcast = true;
     } else {
       _game.onRequest = _onClientRequest;
+      // The host's first frame may have gone out before this screen opened.
+      _onClientRequest(const SyncRequest());
     }
   }
 
-  /// How many authoritative frames a second the host sends while balls move.
+  /// The most authoritative frames a second the host sends.
   final int broadcastHz;
 
   final GameSession _session;
@@ -62,10 +65,11 @@ class PoolNetworkBinding {
   StreamSubscription<PeerMessage>? _incomingSub;
   StreamSubscription<PeerConnectionState>? _connectionSub;
 
-  DateTime? _lastBroadcast;
-  PoolGameState? _lastBroadcastState;
-  bool? _lastBroadcastMoving;
+  PoolFrame? _lastSent;
   bool _forceNextBroadcast = false;
+  double _ballHit = 0;
+  double _cushionHit = 0;
+  bool _isShowingAim = false;
 
   /// Live link state, so the game can show the connection-lost overlay (#28).
   ValueListenable<PeerConnectionState> get connection => _connectionNotifier;
@@ -74,40 +78,61 @@ class PoolNetworkBinding {
   int get rejectedMessageCount => _rejected;
   int _rejected = 0;
 
-  void _onHostState(PoolSnapshot snapshot) {
-    final gameState = _game.gameState;
-    final moving = _game.isMoving;
-    final now = DateTime.now();
-    final last = _lastBroadcast;
-    final interval = Duration(microseconds: 1000000 ~/ broadcastHz);
+  void _onHostFrame(PoolFrame frame) {
+    // A frame that is skipped still has to be heard.
+    _ballHit = math.max(_ballHit, frame.ballHit);
+    _cushionHit = math.max(_cushionHit, frame.cushionHit);
 
-    // Rules changes, and the table starting or stopping, are the frames that
-    // must not be dropped: they are what hand control to the other device. A
-    // jump — a rematch, a placed cue ball, a refused request — is forced
-    // through explicitly, because the rules state may be identical before and
-    // after it.
-    final mustSend =
+    final last = _lastSent;
+    // Rules changes, the table starting or stopping and the cue being let go
+    // are the frames that must not wait: they are what the other player reacts
+    // to. An answer to a request is forced, because nothing may have changed.
+    final isUrgent =
         _forceNextBroadcast ||
-        gameState != _lastBroadcastState ||
-        moving != _lastBroadcastMoving;
-    _forceNextBroadcast = false;
-    if (!mustSend && last != null && now.difference(last) < interval) {
-      return;
+        last == null ||
+        frame.gameState != last.gameState ||
+        frame.moving != last.moving ||
+        frame.cue?.released != last.cue?.released;
+    if (!isUrgent) {
+      final isDue = frame.clock - last.clock >= 1 / broadcastHz - 0.001;
+      final hasChanged =
+          frame.snapshot != last.snapshot || frame.cue != last.cue;
+      if (!isDue || !hasChanged) return;
     }
 
-    _lastBroadcast = now;
-    _lastBroadcastState = gameState;
-    _lastBroadcastMoving = moving;
-    unawaited(
-      _send(
-        MessageType.state,
-        encodePoolState(snapshot, gameState, moving: moving),
+    _forceNextBroadcast = false;
+    _lastSent = frame;
+    final payload = encodePoolFrame(
+      PoolFrame(
+        clock: frame.clock,
+        snapshot: frame.snapshot,
+        gameState: frame.gameState,
+        moving: frame.moving,
+        cue: frame.cue,
+        ballHit: _ballHit,
+        cushionHit: _cushionHit,
       ),
     );
+    _ballHit = _cushionHit = 0;
+    unawaited(_send(MessageType.state, payload));
   }
 
-  void _onClientRequest(PoolRequest request) =>
+  void _onClientRequest(PoolRequest request) {
+    if (request is! AimRequest) {
       unawaited(_send(MessageType.input, encodePoolRequest(request)));
+      return;
+    }
+    // Only the latest aim is worth sending. On a slow link the rest would queue
+    // up in front of the shot.
+    if (_isShowingAim) return;
+    _isShowingAim = true;
+    unawaited(
+      _send(
+        MessageType.input,
+        encodePoolRequest(request),
+      ).whenComplete(() => _isShowingAim = false),
+    );
+  }
 
   void _onMessage(PeerMessage message) {
     if (_session.isHost) {
@@ -123,18 +148,14 @@ class PoolNetworkBinding {
     }
 
     if (message.type != MessageType.state.wire) return;
-    final state = decodePoolState(message.payload);
-    if (state == null) {
+    final frame = decodePoolFrame(message.payload);
+    if (frame == null) {
       // A state frame that fails validation is dropped, not clamped: a client
       // that patched up a bad frame would render a table its host never had.
       _rejected++;
       return;
     }
-    _game.applyRemoteState(
-      state.snapshot,
-      state.gameState,
-      moving: state.moving,
-    );
+    _game.applyRemoteFrame(frame);
   }
 
   Future<void> _send(MessageType type, Map<String, Object?> payload) async {
@@ -153,9 +174,9 @@ class PoolNetworkBinding {
   /// Stop listening and detach from the game.
   Future<void> dispose() async {
     _game
-      ..onAuthoritativeState = null
-      ..onRequest = null
-      ..onDiscontinuity = null;
+      ..onFrame = null
+      ..onResync = null
+      ..onRequest = null;
     await _incomingSub?.cancel();
     await _connectionSub?.cancel();
     _connectionNotifier.dispose();

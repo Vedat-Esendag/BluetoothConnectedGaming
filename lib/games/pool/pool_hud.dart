@@ -1,4 +1,5 @@
 import 'package:bluetooth_connected_gaming/games/pool/pool_art.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_power_control.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_tip_control.dart';
 import 'package:bluetooth_connected_gaming/shell/theme/nearplay_tokens.dart';
@@ -19,7 +20,10 @@ class PoolHud extends StatelessWidget {
     this.localSeat,
     this.hostName = 'Player 1',
     this.guestName = 'Player 2',
-    this.power,
+    this.canShoot = false,
+    this.onPull,
+    this.onRelease,
+    this.onCancelPull,
     this.hint,
     this.art,
     super.key,
@@ -60,8 +64,14 @@ class PoolHud extends StatelessWidget {
   /// Display name for the joiner (Player 2).
   final String guestName;
 
-  /// How hard the shot being lined up is, from 0 to 1, or null when none is.
-  final double? power;
+  /// Whether the player holding this device may shoot now.
+  final bool canShoot;
+
+  /// The cue being drawn back, let go, and put back without shooting. See
+  /// [PoolPowerControl].
+  final ValueChanged<double>? onPull;
+  final VoidCallback? onRelease;
+  final VoidCallback? onCancelPull;
 
   /// Shown along the bottom when there is nothing more pressing to say.
   final String? hint;
@@ -75,10 +85,6 @@ class PoolHud extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screen = MediaQuery.paddingOf(context);
-    final power = this.power;
-    final message = power == null
-        ? _foulLine ?? hint
-        : '${(power * 100).round()}%';
     return Stack(
       children: <Widget>[
         Positioned(
@@ -98,7 +104,7 @@ class PoolHud extends StatelessWidget {
             ],
           ),
         ),
-        if (message != null && !state.isGameOver)
+        if (!state.isGameOver)
           Positioned(
             left: NearPlaySpacing.lg,
             right:
@@ -106,7 +112,14 @@ class PoolHud extends StatelessWidget {
                 PoolTipControl.diameter +
                 NearPlaySpacing.md,
             bottom: _bottomMargin(screen),
-            child: IgnorePointer(child: _Message(message)),
+            child: PoolPowerControl(
+              text: _foulLine ?? hint,
+              enabled: canShoot,
+              onPull: (power) => onPull?.call(power),
+              onRelease: () => onRelease?.call(),
+              onCancel: () => onCancelPull?.call(),
+              art: art,
+            ),
           ),
         if (state.isGameOver)
           _WinnerCard(
@@ -284,52 +297,6 @@ class _BallsPainter extends CustomPainter {
   @override
   bool shouldRepaint(_BallsPainter oldDelegate) =>
       oldDelegate.ids != ids || oldDelegate.art != art;
-}
-
-/// A line of text over the floor below the table.
-class _Message extends StatelessWidget {
-  const _Message(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    // As tall as the tip control beside it, and taller over the rail when the
-    // text needs it.
-    return Container(
-      constraints: const BoxConstraints(minHeight: PoolTipControl.diameter),
-      alignment: Alignment.centerLeft,
-      child: Semantics(
-        liveRegion: true,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: NearPlayColors.scrim,
-            borderRadius: BorderRadius.circular(PoolTipControl.diameter / 2),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: NearPlaySpacing.lg,
-              vertical: 6,
-            ),
-            child: MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.15,
-              child: Text(
-                text,
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: NearPlayText.detail.copyWith(
-                  color: NearPlayColors.onScrim,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _WinnerCard extends StatelessWidget {
