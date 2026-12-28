@@ -3,8 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, so one stacked on another branch is checked too.
   pull_request:
-    branches: [main]
+
+env:
+  # Pinned: newer stables deprecate imports and raise the Gradle and Kotlin
+  # minimums, which would fail builds nobody touched. Bump it deliberately.
+  FLUTTER_VERSION: 3.47.9
 
 jobs:
   analyze-and-test:
@@ -15,6 +20,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - name: Verify formatting
@@ -38,6 +44,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - run: flutter build apk --debug
@@ -51,6 +58,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - run: flutter build ios --no-codesign
