@@ -96,6 +96,11 @@ void main() {
     ]);
   });
 
+  test('taps when the turn comes round', () {
+    feedback.yourTurn();
+    expect(haptics, <String>['HapticFeedbackType.lightImpact']);
+  });
+
   test('is silent once disposed', () {
     feedback.dispose();
     verify(sounds.dispose).called(1);

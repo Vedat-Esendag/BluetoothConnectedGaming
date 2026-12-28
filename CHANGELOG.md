@@ -7,6 +7,9 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Pool keeps the match score across rematches, in the bar and on an end card with
+  the 8-ball. The breaker sees the line to stay behind, and the phone taps when
+  it becomes your turn.
 - Finer Pool controls (ADR-0016): dragging the table turns the cue, more finely
   the slower the finger goes, tapping points it, and a separate bar sets the
   power. The cue starts each turn on a ball the player may hit.

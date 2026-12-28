@@ -89,4 +89,14 @@ void main() {
     cueAt(0, isOpponent: true);
     verifyNever(() => canvas.drawLine(any(), any(), any()));
   });
+
+  test('the head string crosses the table where the breaker must stay', () {
+    painter.paintHeadString();
+    final ends = verify(
+      () => canvas.drawLine(captureAny(), captureAny(), any()),
+    ).captured.cast<Offset>();
+    for (final end in ends) {
+      expect(viewport.toTable(end).$1, closeTo(PoolTable.headString, 1e-6));
+    }
+  });
 }

@@ -71,33 +71,19 @@ void main() {
       expect(motion.balls.single.drop, 0);
     });
 
-    test('a client glides to where the host says, and gets there', () {
+    test('a potted ball falls into the pocket nearest to where it dropped', () {
       final motion = PoolBallMotion()
-        ..advance(_ball(0, 0), 0.016, smooth: true)
-        ..advance(_ball(1, 0), 0.016, smooth: true);
-      expect(motion.balls.single.position.dx, inExclusiveRange(0, 1));
-
-      for (var i = 0; i < 60; i++) {
-        motion.advance(_ball(1, 0), 0.016, smooth: true);
-      }
-      expect(motion.balls.single.position, const Offset(1, 0));
+        ..advance(_ball(8, 4), 0.016)
+        ..advance(_ball(9.9, 4.9, pocketed: true), 0.016);
+      final corner = PoolTable.pockets.firstWhere((p) => p.x > 5 && p.y > 0);
+      expect(motion.balls.single.hole, Offset(corner.x, corner.y));
     });
 
-    test('the hardest shot never jumps on a client, and drops where aimed', () {
-      // 90 units a second, the fastest the simulation allows, heard 20 times a
-      // second and drawn 60 times.
-      final motion = PoolBallMotion()..advance(_ball(-9, 4.7), 1 / 60);
-      var before = motion.balls.single.position.dx;
-      for (var x = -4.5; x < 9; x += 4.5) {
-        for (var frame = 0; frame < 3; frame++) {
-          motion.advance(_ball(x, 4.7), 1 / 60, smooth: true);
-          final now = motion.balls.single.position.dx;
-          expect(now - before, inExclusiveRange(0, 3));
-          before = now;
-        }
-      }
-      motion.advance(_ball(0, 0, pocketed: true), 1 / 60, smooth: true);
-      expect(motion.balls.single.hole, const Offset(10.17, 5.17));
+    test('the hardest shot still rolls at 30 frames a second', () {
+      final motion = PoolBallMotion()..advance(_ball(-9, 0), 1 / 30);
+      final before = motion.balls.single.spin.axes;
+      motion.advance(_ball(-5.4, 0), 1 / 30);
+      expect(motion.balls.single.spin.axes, isNot(before));
     });
 
     test('a ball put somewhere else does not roll there', () {

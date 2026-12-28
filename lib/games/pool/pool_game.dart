@@ -587,9 +587,9 @@ class PoolGame extends FlameGame {
     super.render(canvas);
     final art = this.art;
     if (art == null) return;
-    final painter = PoolPainter(canvas, viewport, art)
-      ..paintTable()
-      ..paintBalls(_motion.balls);
+    final painter = PoolPainter(canvas, viewport, art)..paintTable();
+    if (canPlaceCue && gameState.isBreak) painter.paintHeadString();
+    painter.paintBalls(_motion.balls);
     if (canPlaceCue) {
       final cue = _shownSnapshot.balls.first;
       painter.paintPickUpRing(Offset(cue.x, cue.y));
