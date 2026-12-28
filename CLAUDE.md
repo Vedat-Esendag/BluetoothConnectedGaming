@@ -17,7 +17,7 @@ A Flutter app hosting many small mini-games played **locally over Bluetooth, two
 See `docs/ARCHITECTURE.md`. Layers: `lib/core/` (interfaces + engine glue), `lib/games/<id>/` (modules), transport behind `PeerTransport`. Games depend on `core`; `core` depends on nothing in `games`.
 
 ## Tech stack
-Flutter (stable) · Flame (game loop/rendering) · flame_forge2d (2D physics) · bluetooth_low_energy (raw BLE, **both** central and peripheral roles — the host runs a GATT server; see ADR-0009, and ADR-0012 for why not Apple's own links) · very_good_analysis (lints) · mocktail (test doubles).
+Flutter (stable) · Flame (game loop/rendering) · flame_forge2d (2D physics) · flutter_soloud (sound, ADR-0015) · bluetooth_low_energy (raw BLE, **both** central and peripheral roles — the host runs a GATT server; see ADR-0009, and ADR-0012 for why not Apple's own links) · very_good_analysis (lints) · mocktail (test doubles).
 
 Games: `pool` (forge2d, host-authoritative) and `coinflip` (the additive-architecture proof, #27).
 

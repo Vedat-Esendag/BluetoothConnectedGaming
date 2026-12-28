@@ -37,7 +37,7 @@ lib/
     lobby/                 host-or-join, ending in a live GameSession
     widgets/               shared shell widgets (glass, connection overlay, BT banner)
   main.dart                registers games
-assets/<id>/               a game's rendered pictures (ADR-0014)
+assets/<id>/               a game's rendered pictures (ADR-0014) and sounds (ADR-0015)
 shaders/                   the lighting of Pool's balls
 tool/art/                  Blender scripts that render the pictures
 test/

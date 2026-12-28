@@ -4,9 +4,11 @@
 *.jpg  binary
 *.webp binary
 
-# Sound and fonts under assets/ are stored with Git LFS.
+# So do short sounds (ADR-0015).
+*.wav  binary
+
+# Longer sound and fonts under assets/ are stored with Git LFS.
 assets/**/*.mp3  filter=lfs diff=lfs merge=lfs -text
-assets/**/*.wav  filter=lfs diff=lfs merge=lfs -text
 assets/**/*.ogg  filter=lfs diff=lfs merge=lfs -text
 assets/**/*.ttf  filter=lfs diff=lfs merge=lfs -text
 assets/**/*.otf  filter=lfs diff=lfs merge=lfs -text
