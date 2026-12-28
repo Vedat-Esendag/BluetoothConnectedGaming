@@ -7,6 +7,14 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Sounds for the cue, ball hits, cushions and pockets, as loud as each contact
+  was hard, with a tap from the phone for the stronger ones (ADR-0015).
+- Holding Pool's tip control shows a large cue ball above the finger, with finer
+  control than the small one.
+- A cue that speeds up into the ball, follows through and fades.
+- A richer Pool table: rounded corners, metal round the pockets, a foot spot,
+  shadows under the cushions and a dark oak floor.
+- Potted balls leave an empty place in a player's row, so the rest stay put.
 - Pool looks real (ADR-0014): a rendered table with cloth, walnut rails and deep
   pockets, polished balls whose numbers and stripes roll as they move, balls
   that drop into the pockets, and a cue with its own shadow.

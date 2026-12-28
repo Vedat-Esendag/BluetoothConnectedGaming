@@ -82,6 +82,45 @@ void main() {
     expect(tip.distance, lessThanOrEqualTo(1 + 1e-9));
   });
 
+  testWidgets('holding the tip control shows a large ball beside the finger', (
+    tester,
+  ) async {
+    var tip = Offset.zero;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: StatefulBuilder(
+            builder: (context, setState) => PoolTipControl(
+              tip: tip,
+              onChanged: (value) => setState(() => tip = value),
+            ),
+          ),
+        ),
+      ),
+    );
+    Finder ball(double diameter) => find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.constraints == BoxConstraints.tight(Size.square(diameter)),
+    );
+    final control = tester.getRect(find.byType(PoolTipControl));
+    expect(ball(PoolTipControl.enlargedDiameter), findsNothing);
+
+    final hold = await tester.startGesture(control.center);
+    await tester.pump();
+    final large = tester.getRect(ball(PoolTipControl.enlargedDiameter));
+    expect(large.bottom, lessThan(control.top));
+
+    // Finer than the small ball, on which this would reach the edge.
+    await hold.moveBy(const Offset(20, 0));
+    await tester.pump();
+    expect(tip.dx, inExclusiveRange(0.2, 0.5));
+
+    await hold.up();
+    await tester.pump();
+    expect(ball(PoolTipControl.enlargedDiameter), findsNothing);
+  });
+
   testWidgets('draws the cue ball on the cloth from the real pictures', (
     tester,
   ) async {

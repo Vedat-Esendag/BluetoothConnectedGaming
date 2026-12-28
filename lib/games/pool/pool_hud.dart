@@ -197,6 +197,17 @@ class PoolHud extends StatelessWidget {
   }
 }
 
+/// The seven balls of a group, with an empty place for each one potted, so that
+/// the rest stay where they were.
+List<int> _traySlots(List<int> remaining) {
+  final lowest = remaining.first;
+  if (lowest == PoolRulesEngine.eightBall) return remaining;
+  final first = lowest < PoolRulesEngine.eightBall
+      ? 1
+      : PoolRulesEngine.eightBall + 1;
+  return <int>[for (var i = 0; i < 7; i++) first + i];
+}
+
 /// One player's half of the bar. The player to shoot has the white one.
 class _Seat extends StatelessWidget {
   const _Seat({
@@ -264,6 +275,8 @@ class _Seat extends StatelessWidget {
 class _BallsPainter extends CustomPainter {
   const _BallsPainter(this.ids, this.art);
 
+  static final Paint _emptyPlace = Paint()..color = const Color(0x1F000000);
+
   final List<int> ids;
   final PoolArt? art;
 
@@ -271,13 +284,13 @@ class _BallsPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     // Seven fit side by side, however many are left.
     final diameter = (size.width / 7).clamp(0.0, size.height);
-    for (final (i, id) in ids.indexed) {
-      art?.paintBall(
-        canvas,
-        id,
-        Offset(diameter * (i + 0.5), size.height / 2),
-        diameter / 2 - 0.5,
-      );
+    for (final (i, id) in _traySlots(ids).indexed) {
+      final center = Offset(diameter * (i + 0.5), size.height / 2);
+      if (ids.contains(id)) {
+        art?.paintBall(canvas, id, center, diameter / 2 - 0.5);
+      } else {
+        canvas.drawCircle(center, diameter / 2 - 2, _emptyPlace);
+      }
     }
   }
 
