@@ -15,6 +15,15 @@ class PoolDescriptor implements MiniGameDescriptor {
   String get title => 'Pool';
 
   @override
+  String get tagline => 'Eight-ball, one shot at a time';
+
+  @override
+  String get artwork => 'assets/pool/rack.webp';
+
+  @override
+  String? get backdrop => 'assets/pool/lobby.jpg';
+
+  @override
   bool get supportsMultiplayer => true;
 
   @override

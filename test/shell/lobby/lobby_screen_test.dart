@@ -25,6 +25,15 @@ class _TestGame implements MiniGameDescriptor {
   String get title => 'Test Game';
 
   @override
+  String get tagline => 'For tests';
+
+  @override
+  String get artwork => 'assets/pool/rack.webp';
+
+  @override
+  String? get backdrop => null;
+
+  @override
   bool get supportsMultiplayer => true;
 
   @override
@@ -52,6 +61,7 @@ void main() {
       () => scanner.ensureReady(),
     ).thenAnswer((_) async => BleReadiness.ready);
     when(scanner.stopScan).thenAnswer((_) async {});
+    when(scanner.abandonConnect).thenAnswer((_) async {});
     when(
       () => scanner.scan(timeout: any(named: 'timeout')),
     ).thenAnswer((_) => const Stream<DiscoveredHost>.empty());

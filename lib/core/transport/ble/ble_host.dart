@@ -71,12 +71,12 @@ abstract class BleHost {
   /// stays published — see [stopAccepting].
   Future<void> stopAdvertising();
 
-  /// Stop advertising *and* stop serving new joiners.
+  /// Stop advertising *and* refuse any further joiner.
   ///
-  /// Called once a joiner has been accepted. Stopping the advertisement alone
-  /// is not enough: a central that saw an earlier advertisement still knows
-  /// this device's address and can connect to a published GATT service, so
-  /// closing the session to newcomers means withdrawing the service too.
+  /// Called once a joiner has been accepted. The GATT service stays published,
+  /// because the match runs over it; a central that saw an earlier
+  /// advertisement can therefore still connect, so implementations must refuse
+  /// it a [PeerConnection].
   Future<void> stopAccepting();
 
   /// Stop advertising, drop any connected joiner, and release resources.

@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/foundation.dart' show immutable, mapEquals, setEquals;
 
 /// The two players.
 enum PoolPlayer {
@@ -49,6 +49,9 @@ class PoolGameState {
     this.groups = const <PoolPlayer, BallGroup>{},
     this.lastFoul,
     this.ballInHand = false,
+    this.pocketed = const <int>{},
+    this.isBreak = false,
+    this.gamesWon = const <PoolPlayer, int>{},
   });
 
   /// Whose turn it is to shoot.
@@ -66,6 +69,31 @@ class PoolGameState {
   /// Whether the incoming player may place the cue ball (after a foul).
   final bool ballInHand;
 
+  /// Every object ball that is down.
+  final Set<int> pocketed;
+
+  /// Whether the next shot is the break. The breaker may place the cue ball
+  /// behind the head string first.
+  final bool isBreak;
+
+  /// How many games each player has won since they sat down, this one included.
+  final Map<PoolPlayer, int> gamesWon;
+
+  /// How many games [player] has won.
+  int gamesWonBy(PoolPlayer player) => gamesWon[player] ?? 0;
+
+  /// Whether the player to shoot may move the cue ball first.
+  bool get mayPlaceCue => !isGameOver && (ballInHand || isBreak);
+
+  /// The balls [player] still has to pot, lowest first: their group, then the
+  /// 8-ball once the group is cleared. Null while the table is open.
+  List<int>? remainingFor(PoolPlayer player) {
+    final group = groups[player];
+    if (group == null) return null;
+    final left = group.ids.difference(pocketed).toList()..sort();
+    return left.isEmpty ? const <int>[PoolRulesEngine.eightBall] : left;
+  }
+
   /// Whether groups have been assigned yet.
   bool get isTableOpen => groups.isEmpty;
 
@@ -81,15 +109,12 @@ class PoolGameState {
       other.winner == winner &&
       other.lastFoul == lastFoul &&
       other.ballInHand == ballInHand &&
-      _sameGroups(other.groups);
-
-  bool _sameGroups(Map<PoolPlayer, BallGroup> other) {
-    if (other.length != groups.length) return false;
-    for (final entry in groups.entries) {
-      if (other[entry.key] != entry.value) return false;
-    }
-    return true;
-  }
+      other.isBreak == isBreak &&
+      setEquals(other.pocketed, pocketed) &&
+      PoolPlayer.values.every(
+        (player) => other.gamesWonBy(player) == gamesWonBy(player),
+      ) &&
+      mapEquals(other.groups, groups);
 
   @override
   int get hashCode => Object.hash(
@@ -97,14 +122,19 @@ class PoolGameState {
     winner,
     lastFoul,
     ballInHand,
+    isBreak,
+    gamesWonBy(PoolPlayer.one),
+    gamesWonBy(PoolPlayer.two),
     groups[PoolPlayer.one],
     groups[PoolPlayer.two],
+    Object.hashAllUnordered(pocketed),
   );
 
   @override
   String toString() =>
       'PoolGameState(currentPlayer: $currentPlayer, winner: $winner, '
-      'groups: $groups, lastFoul: $lastFoul, ballInHand: $ballInHand)';
+      'groups: $groups, lastFoul: $lastFoul, ballInHand: $ballInHand, '
+      'pocketed: $pocketed, isBreak: $isBreak, gamesWon: $gamesWon)';
 }
 
 /// What happened during one completed shot, as observed by the simulation.
@@ -126,7 +156,7 @@ class ShotOutcome {
   /// The first ball the cue ball touched, or null if it touched none.
   final int? firstBallStruck;
 
-  /// Whether any ball reached a cushion.
+  /// Whether any ball reached a cushion after the cue ball's first contact.
   final bool railContacted;
 }
 
@@ -137,12 +167,18 @@ class ShotOutcome {
 /// without a physics world. It is told what happened ([ShotOutcome]) and decides
 /// what it means; it never inspects the table itself.
 ///
-/// **Simplifications, deliberate and recorded:** ball-in-hand is reported as a
-/// flag but the cue ball respawns at the head spot rather than being placed by
-/// the player; the break is treated as an ordinary shot; and the 8-ball does not
-/// have to be called to a pocket. Each is a UI or scope decision, not a missing
-/// rule — see the Pool section of the CHANGELOG.
+/// These are friendly house rules rather than tournament ones (ADR-0013): no
+/// shot is called, a weak break is not penalised, an 8-ball potted on the break
+/// is spotted and play goes on, and every foul gives ball in hand anywhere.
 class PoolRulesEngine {
+  /// A new game, opened by [breaker], between players who have already won
+  /// [gamesWon].
+  PoolRulesEngine({
+    PoolPlayer breaker = PoolPlayer.one,
+    Map<PoolPlayer, int> gamesWon = const <PoolPlayer, int>{},
+  }) : _currentPlayer = breaker,
+       _gamesWon = Map<PoolPlayer, int>.of(gamesWon);
+
   /// The id of the 8-ball.
   static const int eightBall = 8;
 
@@ -152,10 +188,13 @@ class PoolRulesEngine {
   final Set<int> _pocketed = <int>{};
   final Map<PoolPlayer, BallGroup> _groups = <PoolPlayer, BallGroup>{};
 
-  PoolPlayer _currentPlayer = PoolPlayer.one;
+  final Map<PoolPlayer, int> _gamesWon;
+
+  PoolPlayer _currentPlayer;
   PoolPlayer? _winner;
   PoolFoul? _lastFoul;
   bool _ballInHand = false;
+  bool _isBreak = true;
 
   /// The current rules state.
   PoolGameState get state => PoolGameState(
@@ -164,10 +203,10 @@ class PoolRulesEngine {
     groups: Map<PoolPlayer, BallGroup>.unmodifiable(_groups),
     lastFoul: _lastFoul,
     ballInHand: _ballInHand,
+    pocketed: Set<int>.unmodifiable(_pocketed),
+    isBreak: _isBreak,
+    gamesWon: Map<PoolPlayer, int>.unmodifiable(_gamesWon),
   );
-
-  /// Every object ball pocketed so far.
-  Set<int> get pocketedBalls => Set<int>.unmodifiable(_pocketed);
 
   /// Whether [player] has cleared their group and may shoot the 8-ball.
   bool isOnTheEightBall(PoolPlayer player) {
@@ -186,23 +225,37 @@ class PoolRulesEngine {
     // perfectly legal clearance would read as hitting the wrong ball first.
     final wasOnEightBall = isOnTheEightBall(_currentPlayer);
 
-    // The 8-ball ends the game either way — legally if the shooter had already
-    // cleared their group and did not scratch, otherwise as a loss. Potting the
-    // last group ball and the 8-ball in one shot is a loss: the group was not
-    // clear when the 8 went down.
-    if (outcome.pocketed.contains(eightBall)) {
-      _resolveEightBall(
-        clearedGroup: wasOnEightBall,
-        cuePocketed: outcome.cuePocketed,
-      );
+    final foul = _foulFor(outcome, onEightBall: wasOnEightBall);
+    final wasBreak = _isBreak;
+    if (outcome.firstBallStruck != null) _isBreak = false;
+
+    // After the break, the 8-ball ends the game either way — a win only if the
+    // shooter had already cleared their group and the shot was clean. Potting
+    // the last group ball and the 8-ball in one shot is a loss: the group was
+    // not clear when the 8 went down.
+    if (outcome.pocketed.contains(eightBall) && !wasBreak) {
+      final winner = wasOnEightBall && foul == null
+          ? _currentPlayer
+          : _currentPlayer.other;
+      _winner = winner;
+      _pocketed.addAll(outcome.pocketed.where((id) => id != cueBall));
+      _gamesWon.update(winner, (games) => games + 1, ifAbsent: () => 1);
+      _lastFoul = foul;
+      _ballInHand = false;
       return;
     }
 
-    final foul = _foulFor(outcome, onEightBall: wasOnEightBall);
-    _pocketed.addAll(outcome.pocketed.where((id) => id != cueBall));
-    if (foul == null) _assignGroups(outcome);
+    // An 8-ball that drops on the break goes back on the table, so it is never
+    // counted as down.
+    _pocketed.addAll(
+      outcome.pocketed.where((id) => id != cueBall && id != eightBall),
+    );
+    // Nothing on the break was aimed, so the table stays open after it.
+    if (foul == null && !wasBreak) _assignGroups(outcome);
 
-    final keepsTable = foul == null && _pocketedOwnGroup(outcome);
+    final keepsTable =
+        foul == null &&
+        (wasBreak ? outcome.pocketed.isNotEmpty : _pocketedOwnGroup(outcome));
     _lastFoul = foul;
     _ballInHand = foul != null;
     if (!keepsTable) _currentPlayer = _currentPlayer.other;
@@ -232,7 +285,8 @@ class PoolRulesEngine {
 
     // Hitting the right ball and then letting everything die mid-table is
     // still a foul: something must be pocketed or reach a cushion.
-    if (outcome.pocketed.isEmpty && !outcome.railContacted) {
+    // A weak break is let off: it costs the breaker only their turn.
+    if (!_isBreak && outcome.pocketed.isEmpty && !outcome.railContacted) {
       return PoolFoul.noRail;
     }
     return null;
@@ -266,15 +320,5 @@ class PoolRulesEngine {
       return outcome.pocketed.any((id) => id != cueBall && id != eightBall);
     }
     return outcome.pocketed.any(group.ids.contains);
-  }
-
-  void _resolveEightBall({
-    required bool clearedGroup,
-    required bool cuePocketed,
-  }) {
-    final legal = clearedGroup && !cuePocketed;
-    _winner = legal ? _currentPlayer : _currentPlayer.other;
-    _lastFoul = cuePocketed ? PoolFoul.scratch : null;
-    _ballInHand = false;
   }
 }

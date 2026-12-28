@@ -69,7 +69,7 @@ The README badges already point at `Vedat-Esendag/BluetoothConnectedGaming`.
 - **Dependabot**: already configured by `.github/dependabot.yml` (enable
   Dependabot alerts under Settings → Security if not on).
 - **Git LFS** (for assets later): `git lfs install` once on your machine; the
-  `.gitattributes` rules then route images/audio/fonts through LFS automatically.
+  `.gitattributes` rules then route audio/fonts through LFS automatically.
 - Add a description + topics (flutter, game, bluetooth, multiplayer).
 
 ## 9. Open in Claude Code — this becomes your single surface

@@ -1,18 +1,16 @@
-import 'dart:math' as math;
-import 'dart:ui' show Offset;
-
 import 'package:bluetooth_connected_gaming/games/pool/shot_command.dart';
 
-/// Translates a slingshot drag gesture into a [ShotCommand].
+/// The part of a full pull that means "no shot": a stray touch never fires, and
+/// pushing the cue home again cancels.
+const double pullDeadZone = 0.08;
+
+/// The shot power for drawing the cue back by [pull], a share of the full
+/// distance, or 0 while that is too little to be meant.
 ///
-/// The player drags away from the cue ball and releases; the ball is shot in the
-/// *opposite* direction (like a slingshot), with power proportional to the drag
-/// length. [dragDelta] is in screen space (y grows downward); the returned angle
-/// is in simulation space (y grows upward), so the screen-y is flipped here —
-/// this is the input half of the render layer's coordinate mapping (ADR-0008).
-ShotCommand shotFromDrag(Offset dragDelta, {required double maxDragDistance}) {
-  final power = (dragDelta.distance / maxDragDistance).clamp(0.0, 1.0);
-  // Shoot opposite the drag: screen dir (-dx, -dy) -> sim dir (-dx, +dy).
-  final angle = math.atan2(dragDelta.dy, -dragDelta.dx);
-  return ShotCommand(angle: angle, power: power);
+/// Power grows with the square of the pull, which leaves most of its length for
+/// fine control of soft shots.
+double powerFromPull(double pull) {
+  if (pull < pullDeadZone) return 0;
+  final beyond = (pull.clamp(0.0, 1.0) - pullDeadZone) / (1 - pullDeadZone);
+  return ShotCommand.minPower + (1 - ShotCommand.minPower) * beyond * beyond;
 }

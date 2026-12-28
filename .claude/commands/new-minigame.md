@@ -3,7 +3,8 @@ module-per-game architecture (see CLAUDE.md and docs/ARCHITECTURE.md).
 
 Do this:
 1. Create `lib/games/$ARGUMENTS/$ARGUMENTS_descriptor.dart` implementing
-   `MiniGameDescriptor` (id `$ARGUMENTS`, a readable title, correct multiplayer
+   `MiniGameDescriptor` (id `$ARGUMENTS`, a readable title and tagline, `artwork` in
+   `assets/$ARGUMENTS/` listed in `pubspec.yaml`, correct multiplayer
    capability and player counts, a `build()` returning a placeholder widget).
 2. Register it in `lib/main.dart` with a single `register(...)` line — do not
    modify any other game.

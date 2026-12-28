@@ -84,33 +84,37 @@ class _Banner extends StatelessWidget {
     return Semantics(
       liveRegion: true,
       child: Container(
-        margin: const EdgeInsets.all(NearPlaySpacing.lg),
+        margin: const EdgeInsets.only(top: NearPlaySpacing.lg),
         padding: const EdgeInsets.all(NearPlaySpacing.lg),
-        decoration: BoxDecoration(
-          color: NearPlayColors.surfaceRaised,
-          borderRadius: NearPlayRadius.cardBorder,
-          border: Border.all(color: NearPlayColors.alert),
+        decoration: const BoxDecoration(
+          color: NearPlayColors.fill,
+          borderRadius: NearPlayRadius.groupBorder,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(
-              Icons.bluetooth_disabled,
-              color: NearPlayColors.alert,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.bluetooth_disabled,
+                  color: NearPlayColors.alert,
+                ),
+                const SizedBox(width: NearPlaySpacing.md),
+                Expanded(
+                  child: Text(
+                    copy.message,
+                    style: NearPlayText.detail.copyWith(
+                      color: NearPlayColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: NearPlaySpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(copy.message, style: NearPlayText.body),
-                  if (action != null) ...[
-                    const SizedBox(height: NearPlaySpacing.sm),
-                    TextButton(onPressed: onFix, child: Text(action)),
-                  ],
-                ],
-              ),
-            ),
+            if (action != null) ...[
+              const SizedBox(height: NearPlaySpacing.md),
+              FilledButton(onPressed: onFix, child: Text(action)),
+            ],
           ],
         ),
       ),

@@ -17,7 +17,7 @@ A Flutter app hosting many small mini-games played **locally over Bluetooth, two
 See `docs/ARCHITECTURE.md`. Layers: `lib/core/` (interfaces + engine glue), `lib/games/<id>/` (modules), transport behind `PeerTransport`. Games depend on `core`; `core` depends on nothing in `games`.
 
 ## Tech stack
-Flutter (stable) · Flame (game loop/rendering) · flame_forge2d (2D physics) · bluetooth_low_energy (raw BLE, **both** central and peripheral roles — the host runs a GATT server; see ADR-0009) · very_good_analysis (lints) · mocktail (test doubles).
+Flutter (stable) · Flame (game loop/rendering) · flame_forge2d (2D physics) · flutter_soloud (sound, ADR-0015) · bluetooth_low_energy (raw BLE, **both** central and peripheral roles — the host runs a GATT server; see ADR-0009, and ADR-0012 for why not Apple's own links) · very_good_analysis (lints) · mocktail (test doubles).
 
 Games: `pool` (forge2d, host-authoritative) and `coinflip` (the additive-architecture proof, #27).
 
@@ -47,7 +47,7 @@ Use subagents deliberately, not constantly. Reach for `security-reviewer` whenev
 - `PeerMessage` validation is tested against hostile input (see `test/core/peer_message_test.dart`), as is the framing layer and every inbound transport gate.
 - The host simulation must have a determinism test: same inputs → same state.
 - **No hardware needed.** `LoopbackPeerConnection` (`test/support/`) wires two peers in-process at a 20-byte chunk size — the worst case a real BLE link presents — so the whole stack above the radio, including two-device Pool, is testable in CI.
-- **The two radio adapters cannot be.** They are excluded from the coverage floor; `docs/testing/bluetooth-smoke-test.md` is what covers them, and it must be run before merging anything under `lib/core/transport/ble/`.
+- **The radio itself does.** CI runs the two adapters against the plugin's own iOS and Android classes and a fake pair of iPhones (`test/core/transport/ble/`), which says nothing about a real radio. `docs/testing/bluetooth-smoke-test.md` covers that, and it must be run before merging anything under `lib/core/transport/ble/`.
 
 ## Definition of done
 Code formatted, `flutter analyze` clean, tests written and passing, coverage floor met, docs/CHANGELOG updated, ADR added if the change was architectural, reviewed by the relevant subagent(s). Transport changes additionally need the real-device smoke test.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bluetooth_connected_gaming/core/display_name.dart';
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/session/handshake.dart';
+import 'package:bluetooth_connected_gaming/core/session/screen_awake.dart';
 import 'package:bluetooth_connected_gaming/core/session/session_launcher.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_host.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_scanner.dart';
@@ -72,21 +73,36 @@ class LobbyController extends ChangeNotifier {
   LobbyController({
     required BleHost host,
     required BleScanner scanner,
+    required String gameId,
     SessionLauncher launcher = const SessionLauncher(),
+    ScreenAwake screenAwake = const ScreenAwake(),
   }) : _host = host,
        _scanner = scanner,
-       _launcher = launcher;
+       _gameId = gameId,
+       _launcher = launcher,
+       _screenAwake = screenAwake;
 
   /// How long to look for hosts before giving up.
   static const Duration scanTimeout = Duration(seconds: 10);
 
   final BleHost _host;
   final BleScanner _scanner;
+  final String _gameId;
   final SessionLauncher _launcher;
+  final ScreenAwake _screenAwake;
 
   final List<DiscoveredHost> _hosts = <DiscoveredHost>[];
   StreamSubscription<DiscoveredHost>? _scanSub;
   StreamSubscription<PeerConnection>? _hostSub;
+
+  /// The link being turned into a session, so that cancelling can close it.
+  PeerConnection? _launching;
+
+  /// Bumped whenever the player starts or abandons something. Work begun under
+  /// an older number has been abandoned and must clean up, not report.
+  int _attempt = 0;
+  bool _disposed = false;
+  bool _heldAwake = false;
 
   LobbyState _state = const LobbyIdle();
 
@@ -97,26 +113,32 @@ class LobbyController extends ChangeNotifier {
   Future<void> startHosting(String displayName) async {
     if (_state is LobbyHosting || _state is LobbyConnecting) return;
     final name = sanitizeDisplayName(displayName, fallback: 'Player');
+    final attempt = ++_attempt;
 
     final readiness = await _host.ensureReady();
+    if (attempt != _attempt) return;
     if (readiness != BleReadiness.ready) {
       _set(_readinessFailure(readiness));
       return;
     }
 
-    _set(LobbyHosting(name));
     await _hostSub?.cancel();
+    if (attempt != _attempt) return;
     // Take the first joiner and stop advertising: NearPlay is a two-device
     // game, so a second joiner has nothing to join.
     _hostSub = _host.connections.listen(
       (connection) => unawaited(_onJoinerArrived(connection, name)),
       onError: (Object error) => _set(_hostFailure(error)),
     );
+    await _advertise(name, attempt);
+  }
 
+  Future<void> _advertise(String name, int attempt) async {
+    _set(LobbyHosting(name));
     try {
       await _host.startAdvertising(name);
-    } on BleHostException catch (error) {
-      _set(_hostFailure(error));
+    } on Object catch (error) {
+      if (attempt == _attempt) _set(_hostFailure(error));
     }
   }
 
@@ -124,8 +146,10 @@ class LobbyController extends ChangeNotifier {
   Future<void> startScanning() async {
     if (_state is LobbyScanning || _state is LobbyConnecting) return;
     _hosts.clear();
+    final attempt = ++_attempt;
 
     final readiness = await _scanner.ensureReady();
+    if (attempt != _attempt) return;
     if (readiness != BleReadiness.ready) {
       _set(_readinessFailure(readiness));
       return;
@@ -133,6 +157,7 @@ class LobbyController extends ChangeNotifier {
 
     _set(const LobbyScanning(<DiscoveredHost>[]));
     await _scanSub?.cancel();
+    if (attempt != _attempt) return;
     _scanSub = _scanner
         .scan(timeout: scanTimeout)
         .listen(
@@ -145,32 +170,50 @@ class LobbyController extends ChangeNotifier {
   /// Connect to [discovered] and launch the session as the client.
   Future<void> join(DiscoveredHost discovered, String localName) async {
     if (_state is LobbyConnecting || _state is LobbyReady) return;
+    final attempt = ++_attempt;
+    _set(
+      LobbyConnecting(
+        discovered.name.isNotEmpty ? discovered.name : fallbackPeerName,
+      ),
+    );
+    // A running scan would compete with the connection for the radio.
     await _stopScanning();
-
-    final label = discovered.name.isNotEmpty ? discovered.name : discovered.id;
-    _set(LobbyConnecting(label));
 
     final PeerConnection connection;
     try {
       connection = await _scanner.connect(discovered.id);
-    } on BleException catch (error) {
-      _set(LobbyFailed(_joinMessage(error.reason)));
-      return;
-    } on Object {
-      _set(const LobbyFailed('Could not connect to that host. Try again.'));
+    } on Object catch (error) {
+      final reason = error is BleException
+          ? error.reason
+          : JoinFailureReason.connectionRefused;
+      if (attempt == _attempt) _set(LobbyFailed(_joinMessage(reason)));
       return;
     }
 
-    await _launch(connection, PeerRole.client, localName);
+    if (attempt != _attempt) {
+      await connection.close();
+      return;
+    }
+    await _launch(connection, PeerRole.client, localName, attempt);
   }
 
   /// Abandon whatever is in flight and return to the initial choice.
   Future<void> cancel() async {
-    await _stopScanning();
-    await _hostSub?.cancel();
+    _attempt++;
+    final launching = _launching;
+    _launching = null;
+    final hostSub = _hostSub;
     _hostSub = null;
-    await _host.stopAdvertising();
     _set(const LobbyIdle());
+    // All started before waiting for any: a joiner arriving now must not get
+    // in, and the player may already be starting something new.
+    await Future.wait<void>(<Future<void>>[
+      ?hostSub?.cancel(),
+      ?launching?.close(),
+      _scanner.abandonConnect(),
+      _stopScanning(),
+      _host.stopAdvertising(),
+    ]);
   }
 
   Future<void> _onJoinerArrived(
@@ -178,29 +221,49 @@ class LobbyController extends ChangeNotifier {
     String localName,
   ) async {
     if (_state is LobbyConnecting || _state is LobbyReady) return;
-    // Withdraw the service, not just the advertisement: a central that saw an
-    // earlier advertisement can still reach a published GATT server.
+    final attempt = ++_attempt;
+    _set(const LobbyConnecting(fallbackPeerName));
     await _host.stopAccepting();
-    _set(LobbyConnecting(connection.peerId));
-    await _launch(connection, PeerRole.host, localName);
+    if (attempt != _attempt) {
+      await connection.close();
+      return;
+    }
+    await _launch(connection, PeerRole.host, localName, attempt);
   }
 
   Future<void> _launch(
     PeerConnection connection,
     PeerRole role,
     String localName,
+    int attempt,
   ) async {
+    _launching = connection;
     try {
       final session = await _launcher.launch(
         connection: connection,
         role: role,
         localName: localName,
+        gameId: _gameId,
       );
+      if (attempt != _attempt) {
+        await session.transport.disconnect();
+        return;
+      }
       _set(LobbyReady(session));
     } on HandshakeException catch (error) {
+      if (attempt != _attempt) return;
+      if (role == PeerRole.host) {
+        // Anyone nearby can connect, by mistake or to be a nuisance. The friend
+        // being waited for may still come, so keep the seat open.
+        await _advertise(localName, attempt);
+        return;
+      }
       _set(LobbyFailed(_handshakeMessage(error.failure)));
     } on Object {
+      if (attempt != _attempt) return;
       _set(const LobbyFailed('Could not start the game. Try again.'));
+    } finally {
+      if (identical(_launching, connection)) _launching = null;
     }
   }
 
@@ -231,9 +294,12 @@ class LobbyController extends ChangeNotifier {
   }
 
   Future<void> _stopScanning() async {
-    await _scanSub?.cancel();
+    final scanSub = _scanSub;
     _scanSub = null;
-    await _scanner.stopScan();
+    await Future.wait<void>(<Future<void>>[
+      ?scanSub?.cancel(),
+      _scanner.stopScan(),
+    ]);
   }
 
   LobbyFailed _readinessFailure(BleReadiness readiness) {
@@ -305,20 +371,45 @@ class LobbyController extends ChangeNotifier {
         'The other player disconnected before the game started.',
       HandshakeFailure.roleConflict =>
         'You both tapped Host. One of you needs to tap Join.',
+      HandshakeFailure.gameMismatch =>
+        'You each picked a different game. Pick the same one and try again.',
     };
   }
 
   void _set(LobbyState state) {
+    if (_disposed) return;
     _state = state;
+    _holdAwake(state is! LobbyIdle && state is! LobbyFailed);
     notifyListeners();
+  }
+
+  /// The lobby stays mounted under the match, so its state covers both.
+  void _holdAwake(bool on) {
+    if (_heldAwake == on) return;
+    _heldAwake = on;
+    unawaited(_screenAwake.hold(on: on));
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _attempt++;
+    _holdAwake(false);
+    unawaited(_launching?.close());
     unawaited(_scanSub?.cancel());
     unawaited(_hostSub?.cancel());
     unawaited(_scanner.stopScan());
-    unawaited(_host.dispose());
+    unawaited(_releaseRadio());
     super.dispose();
+  }
+
+  /// End a session still running, then the radio it runs on: in that order, or
+  /// the goodbye has no link left to travel over.
+  Future<void> _releaseRadio() async {
+    if (_state case LobbyReady(:final session)) {
+      await session.transport.disconnect();
+    }
+    await _scanner.abandonConnect();
+    await _host.dispose();
   }
 }

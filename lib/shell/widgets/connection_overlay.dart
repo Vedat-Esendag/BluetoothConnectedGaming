@@ -64,38 +64,49 @@ class _ConnectionOverlayState extends State<ConnectionOverlay> {
     return Stack(
       children: <Widget>[
         widget.child,
-        ModalBarrier(
-          color: NearPlayColors.canvas.withValues(alpha: 0.88),
-          dismissible: false,
-        ),
+        const ModalBarrier(color: NearPlayColors.scrim, dismissible: false),
         Center(
           child: Semantics(
             liveRegion: true,
-            child: Padding(
-              padding: const EdgeInsets.all(NearPlaySpacing.xl),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Icon(
-                    Icons.link_off,
-                    size: 48,
-                    color: NearPlayColors.alert,
-                  ),
-                  const SizedBox(height: NearPlaySpacing.lg),
-                  const Text('Connection lost', style: NearPlayText.title),
-                  const SizedBox(height: NearPlaySpacing.sm),
-                  Text(
-                    '${widget.session.remotePlayerName} is no longer '
-                    'connected. Start a new game to play again.',
-                    style: NearPlayText.body,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: NearPlaySpacing.xl),
-                  FilledButton(
-                    onPressed: () => unawaited(_leave()),
-                    child: const Text('Back to games'),
-                  ),
-                ],
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 340),
+              margin: const EdgeInsets.all(NearPlaySpacing.xl),
+              clipBehavior: Clip.antiAlias,
+              decoration: const BoxDecoration(
+                color: NearPlayColors.canvas,
+                borderRadius: NearPlayRadius.sheetBorder,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(NearPlaySpacing.xl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.link_off,
+                      size: 48,
+                      color: NearPlayColors.alert,
+                    ),
+                    const SizedBox(height: NearPlaySpacing.lg),
+                    const Text(
+                      'Connection lost',
+                      style: NearPlayText.subtitle,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: NearPlaySpacing.sm),
+                    Text(
+                      '${widget.session.remotePlayerName} is no longer '
+                      'connected. Start a new game to play again.',
+                      style: NearPlayText.body,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: NearPlaySpacing.xl),
+                    FilledButton(
+                      onPressed: () => unawaited(_leave()),
+                      child: const Text('Back to games'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

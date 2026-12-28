@@ -9,7 +9,9 @@ import 'package:bluetooth_connected_gaming/core/transport/ble/ble_scanner.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/bluetooth_low_energy_host.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/bluetooth_low_energy_scanner.dart';
 import 'package:bluetooth_connected_gaming/shell/lobby/lobby_controller.dart';
+import 'package:bluetooth_connected_gaming/shell/lobby/lobby_layout.dart';
 import 'package:bluetooth_connected_gaming/shell/theme/nearplay_tokens.dart';
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 
 /// Host-or-join for one mini-game (#6), ending in a live session handed to the
@@ -47,6 +49,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   late final LobbyController _controller = LobbyController(
     host: widget.host ?? BluetoothLowEnergyHost(),
     scanner: widget.scanner ?? BluetoothLowEnergyScanner(),
+    gameId: widget.game.id,
     launcher: widget.launcher ?? const SessionLauncher(),
   );
   final TextEditingController _nameField = TextEditingController(
@@ -111,15 +114,21 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final backdrop = widget.game.backdrop;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.game.title)),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(NearPlaySpacing.lg),
-          child: ListenableBuilder(
-            listenable: _controller,
-            builder: (context, _) => _buildState(_controller.state),
-          ),
+      body: LobbyLayout(
+        picture: backdrop == null
+            ? Image.asset(widget.game.artwork, excludeFromSemantics: true)
+            : Image.asset(
+                backdrop,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                excludeFromSemantics: true,
+              ),
+        isFullBleed: backdrop != null,
+        sheet: ListenableBuilder(
+          listenable: _controller,
+          builder: (context, _) => _buildState(_controller.state),
         ),
       ),
     );
@@ -149,29 +158,72 @@ class _LobbyScreenState extends State<LobbyScreen> {
   }
 
   Widget _chooser() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('Play together', style: NearPlayText.display),
-        const SizedBox(height: NearPlaySpacing.sm),
-        const Text(
-          'Two phones, no internet. One of you hosts, the other joins.',
-          style: NearPlayText.body,
-        ),
-        const SizedBox(height: NearPlaySpacing.xl),
-        TextField(
-          controller: _nameField,
-          maxLength: maxDisplayNameLength,
-          textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(
-            labelText: 'Your name',
-            counterText: '',
+    return _content(
+      title: widget.game.title,
+      detail: 'Two phones, no internet. One of you hosts, the other joins.',
+      children: <Widget>[
+        DecoratedBox(
+          decoration: const BoxDecoration(
+            color: NearPlayColors.canvas,
+            borderRadius: NearPlayRadius.groupBorder,
+          ),
+          child: TextField(
+            controller: _nameField,
+            maxLength: maxDisplayNameLength,
+            textInputAction: TextInputAction.done,
+            textCapitalization: TextCapitalization.words,
+            style: NearPlayText.label,
+            decoration: const InputDecoration(
+              prefixIcon: Padding(
+                padding: EdgeInsets.symmetric(horizontal: NearPlaySpacing.lg),
+                child: Text('Your name', style: NearPlayText.body),
+              ),
+              prefixIconConstraints: BoxConstraints(),
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.symmetric(
+                vertical: NearPlaySpacing.lg - 1,
+              ),
+              counterText: '',
+            ),
           ),
         ),
-        const SizedBox(height: NearPlaySpacing.xl),
+        const SizedBox(height: NearPlaySpacing.lg),
         FilledButton(onPressed: _host, child: const Text('Host a game')),
         const SizedBox(height: NearPlaySpacing.md),
-        OutlinedButton(onPressed: _scan, child: const Text('Join a game')),
+        TextButton(onPressed: _scan, child: const Text('Join a game')),
+      ],
+    );
+  }
+
+  /// A title and a sentence, over whatever the player can do next.
+  Widget _content({
+    required String title,
+    required String detail,
+    List<Widget> children = const <Widget>[],
+    bool isBusy = false,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Semantics(
+          liveRegion: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(child: Text(title, style: NearPlayText.title)),
+                  if (isBusy) const CupertinoActivityIndicator(radius: 12),
+                ],
+              ),
+              const SizedBox(height: NearPlaySpacing.xs),
+              Text(detail, style: NearPlayText.body),
+            ],
+          ),
+        ),
+        if (children.isNotEmpty) const SizedBox(height: NearPlaySpacing.xl),
+        ...children,
       ],
     );
   }
@@ -180,27 +232,15 @@ class _LobbyScreenState extends State<LobbyScreen> {
     required String title,
     required String detail,
     VoidCallback? onCancel,
-  }) {
-    return Center(
-      child: Semantics(
-        liveRegion: true,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: NearPlaySpacing.xl),
-            Text(title, style: NearPlayText.title),
-            const SizedBox(height: NearPlaySpacing.sm),
-            Text(detail, style: NearPlayText.body, textAlign: TextAlign.center),
-            if (onCancel != null) ...[
-              const SizedBox(height: NearPlaySpacing.xl),
-              TextButton(onPressed: onCancel, child: const Text('Cancel')),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
+  }) => _content(
+    title: title,
+    detail: detail,
+    isBusy: true,
+    children: <Widget>[
+      if (onCancel != null)
+        TextButton(onPressed: onCancel, child: const Text('Cancel')),
+    ],
+  );
 
   Widget _hostList(List<DiscoveredHost> hosts) {
     if (hosts.isEmpty) {
@@ -210,61 +250,59 @@ class _LobbyScreenState extends State<LobbyScreen> {
         onCancel: _cancel,
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('Nearby games', style: NearPlayText.title),
-        const SizedBox(height: NearPlaySpacing.md),
-        Expanded(
-          child: ListView.separated(
-            itemCount: hosts.length,
-            separatorBuilder: (_, _) =>
-                const SizedBox(height: NearPlaySpacing.sm),
-            itemBuilder: (context, i) => _HostTile(
-              host: hosts[i],
-              onTap: () => _join(hosts[i]),
-            ),
+    return _content(
+      title: 'Nearby games',
+      detail: 'Pick the person you want to play.',
+      isBusy: true,
+      children: <Widget>[
+        Material(
+          color: NearPlayColors.canvas,
+          borderRadius: NearPlayRadius.groupBorder,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: <Widget>[
+              for (final (i, host) in hosts.indexed) ...<Widget>[
+                if (i > 0) const _RowDivider(),
+                _HostTile(host: host, onTap: () => _join(host)),
+              ],
+            ],
           ),
         ),
+        const SizedBox(height: NearPlaySpacing.lg),
         TextButton(onPressed: _cancel, child: const Text('Cancel')),
       ],
     );
   }
 
-  Widget _failure(String message, {required bool canRetry}) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.error_outline,
-            size: 48,
-            color: NearPlayColors.alert,
-          ),
-          const SizedBox(height: NearPlaySpacing.lg),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              message,
-              style: NearPlayText.body,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          if (canRetry) ...[
-            const SizedBox(height: NearPlaySpacing.xl),
-            FilledButton(
-              onPressed: _cancel,
-              child: const Text('Back'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget _failure(String message, {required bool canRetry}) => _content(
+    title: 'That didn’t work',
+    detail: message,
+    children: <Widget>[
+      if (canRetry) FilledButton(onPressed: _cancel, child: const Text('Back')),
+    ],
+  );
+}
+
+/// A line between two rows, starting where their text does.
+class _RowDivider extends StatelessWidget {
+  const _RowDivider();
+
+  @override
+  Widget build(BuildContext context) => const Divider(
+    height: 0.5,
+    thickness: 0.5,
+    indent: _HostTile.textStart,
+    endIndent: NearPlaySpacing.lg,
+    color: NearPlayColors.border,
+  );
 }
 
 class _HostTile extends StatelessWidget {
   const _HostTile({required this.host, required this.onTap});
+
+  static const double _avatar = 44;
+  static const double textStart =
+      NearPlaySpacing.lg + _avatar + NearPlaySpacing.md;
 
   final DiscoveredHost host;
   final VoidCallback onTap;
@@ -280,16 +318,65 @@ class _HostTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: ListTile(
-        leading: const Icon(Icons.sports_esports_outlined),
-        title: Text(host.name.isNotEmpty ? host.name : 'Unnamed game'),
-        subtitle: Text(_proximity),
-        trailing: const Icon(Icons.chevron_right),
-        shape: const RoundedRectangleBorder(
-          borderRadius: NearPlayRadius.cardBorder,
+    final name = host.name.isNotEmpty ? host.name : 'Unnamed game';
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(NearPlaySpacing.lg),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: _avatar,
+                  height: _avatar,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[Color(0xFF9BA0AE), Color(0xFF70757F)],
+                    ),
+                  ),
+                  child: const Icon(Icons.person, color: Color(0xFFFFFFFF)),
+                ),
+                const SizedBox(width: NearPlaySpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        name,
+                        style: NearPlayText.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(_proximity, style: NearPlayText.detail),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: NearPlaySpacing.sm),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: NearPlaySpacing.lg,
+                    vertical: NearPlaySpacing.sm,
+                  ),
+                  decoration: const ShapeDecoration(
+                    shape: StadiumBorder(),
+                    color: NearPlayColors.accentTint,
+                  ),
+                  child: Text(
+                    'Join',
+                    style: NearPlayText.label.copyWith(
+                      color: NearPlayColors.onAccentTint,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        onTap: onTap,
       ),
     );
   }

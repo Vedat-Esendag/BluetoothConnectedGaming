@@ -14,6 +14,17 @@ abstract class MiniGameDescriptor {
   /// Human-facing title shown in the shell.
   String get title;
 
+  /// One short line under the title that says what playing is like.
+  String get tagline;
+
+  /// The asset path of a picture of this game's own object, such as a rack of
+  /// balls, on a clear background.
+  String get artwork;
+
+  /// The asset path of a tall picture to show behind the lobby, or null to show
+  /// [artwork] there instead.
+  String? get backdrop;
+
   /// Whether this game supports local Bluetooth multiplayer.
   bool get supportsMultiplayer;
 

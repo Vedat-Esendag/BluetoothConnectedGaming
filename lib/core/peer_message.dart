@@ -139,8 +139,11 @@ enum MessageType {
   /// Host → client authoritative state snapshot (ADR-0003).
   state('state'),
 
-  /// Keepalive / liveness probe.
-  ping('ping');
+  /// Keepalive / liveness probe. Consumed by the transport.
+  ping('ping'),
+
+  /// The sender is leaving on purpose (ADR-0012). Consumed by the transport.
+  bye('bye');
 
   const MessageType(this.wire);
 
