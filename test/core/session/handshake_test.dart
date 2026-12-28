@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:math';
 
 import 'package:bluetooth_connected_gaming/core/display_name.dart';
@@ -184,6 +186,46 @@ void main() {
       );
     });
 
+    test('times out when our own handshake is never acknowledged', () async {
+      await expectLater(
+        performHandshake(
+          transport: _StuckTransport(),
+          localRole: PeerRole.client,
+          localName: 'Sam',
+          gameId: 'pool',
+          timeout: const Duration(milliseconds: 30),
+        ),
+        throwsA(
+          isA<HandshakeException>().having(
+            (e) => e.failure,
+            'failure',
+            HandshakeFailure.timedOut,
+          ),
+        ),
+      );
+    });
+
+    test('a link lost while still sending is a disconnection', () async {
+      final transport = _StuckTransport();
+      final failure = expectLater(
+        performHandshake(
+          transport: transport,
+          localRole: PeerRole.client,
+          localName: 'Sam',
+          gameId: 'pool',
+        ),
+        throwsA(
+          isA<HandshakeException>().having(
+            (e) => e.failure,
+            'failure',
+            HandshakeFailure.disconnected,
+          ),
+        ),
+      );
+      await transport.disconnect();
+      await failure;
+    });
+
     test('reports a role conflict when both sides claim host', () async {
       final hostSide = performHandshake(
         transport: hostTransport,
@@ -262,4 +304,19 @@ void main() {
       );
     });
   });
+}
+
+/// A link that takes a frame and never says whether it arrived.
+class _StuckTransport extends Fake implements PeerTransport {
+  final _incoming = StreamController<PeerMessage>.broadcast();
+
+  @override
+  Stream<PeerMessage> get incoming => _incoming.stream;
+
+  @override
+  Future<void> send(MessageType type, Map<String, Object?> payload) =>
+      Completer<void>().future;
+
+  @override
+  Future<void> disconnect() => _incoming.close();
 }

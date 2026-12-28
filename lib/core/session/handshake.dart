@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:bluetooth_connected_gaming/core/display_name.dart';
 import 'package:bluetooth_connected_gaming/core/peer_message.dart';
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
+import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
 
 /// Wire keys for the handshake payload (ADR-0011).
 abstract final class HandshakeKeys {
@@ -97,16 +98,22 @@ Future<GameSession> performHandshake({
 
   final PeerMessage message;
   try {
-    await transport.send(MessageType.handshake, <String, Object?>{
+    final sent = transport.send(MessageType.handshake, <String, Object?>{
       HandshakeKeys.name: sanitizeDisplayName(localName, fallback: 'Player'),
       HandshakeKeys.role: localRole.name,
       HandshakeKeys.game: gameId,
     });
-    message = await peerHandshake.future.timeout(
-      timeout,
-      onTimeout: () =>
-          throw const HandshakeException(HandshakeFailure.timedOut),
-    );
+    // One limit for both halves: a peer that never acknowledges our write must
+    // not hold the lobby any longer than one that never answers.
+    await Future.wait<void>(<Future<void>>[
+      sent,
+      peerHandshake.future,
+    ], eagerError: true).timeout(timeout);
+    message = await peerHandshake.future;
+  } on TimeoutException {
+    throw const HandshakeException(HandshakeFailure.timedOut);
+  } on PeerConnectionClosed catch (error) {
+    throw HandshakeException(HandshakeFailure.disconnected, '$error');
   } finally {
     await subscription.cancel();
   }

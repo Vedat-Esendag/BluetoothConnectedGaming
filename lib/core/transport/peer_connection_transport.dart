@@ -36,6 +36,10 @@ import 'package:flutter/foundation.dart';
 /// A `state` frame is a whole snapshot, so a newer one **replaces** one still
 /// waiting its turn: on a slow link the peer gets fewer frames, never old ones.
 ///
+/// A **failed write ends the session**. The peer may hold half a frame, and a
+/// game waiting for an answer to it would wait for ever, so [send] reports any
+/// link error as [PeerConnectionClosed].
+///
 /// The transport also owns **liveness** (ADR-0012), because the radio does not
 /// reliably report a peer that was killed or walked off. Each side pings, and
 /// a peer silent for [maxSilentBeats] beats is gone; a peer leaving on purpose
@@ -91,8 +95,10 @@ class PeerConnectionTransport implements PeerTransport {
   int _outboundSeq = 0;
   String? _peerId;
   int _lastAcceptedSeq = -1;
-  bool _closed = false;
+  Future<void>? _ending;
   int _droppedFrames = 0;
+
+  bool get _closed => _ending != null;
 
   @override
   String get localPeerId => _localPeerId;
@@ -172,18 +178,25 @@ class PeerConnectionTransport implements PeerTransport {
       message.toWire(),
       maxChunkBytes: _connection.maxChunkBytes,
     );
-    for (final chunk in chunks) {
-      await _connection.send(chunk);
+    try {
+      for (final chunk in chunks) {
+        await _connection.send(chunk);
+      }
+    } on Object catch (error) {
+      unawaited(_end(sayBye: false));
+      throw PeerConnectionClosed('write failed: $error');
     }
   }
 
   @override
   Future<void> disconnect() => _end(sayBye: true);
 
-  /// Close the session once, whoever or whatever ended it.
-  Future<void> _end({required bool sayBye}) async {
-    if (_closed) return;
-    _closed = true;
+  /// Close the session once, whoever or whatever ended it. Later callers wait
+  /// for the same teardown.
+  Future<void> _end({required bool sayBye}) =>
+      _ending ??= _tearDown(sayBye: sayBye);
+
+  Future<void> _tearDown({required bool sayBye}) async {
     _heartbeat.cancel();
     await _bytesSub?.cancel();
     await _stateSub?.cancel();
@@ -214,7 +227,9 @@ class PeerConnectionTransport implements PeerTransport {
 
   void _beat() {
     if (++_silentBeats > maxSilentBeats) {
-      unawaited(_end(sayBye: false));
+      // The peer may only have been asleep, and an iPhone host cannot drop the
+      // link itself, so say goodbye in case it is listening again.
+      unawaited(_end(sayBye: true));
       return;
     }
     // At most one ping waits, so a stalled link does not collect them.

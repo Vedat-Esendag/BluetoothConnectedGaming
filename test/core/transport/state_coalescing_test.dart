@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:bluetooth_connected_gaming/core/peer_message.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transport.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// A link on which each write waits until the test lets it through.
@@ -76,6 +77,29 @@ void main() {
 
     expect(link.written.map((m) => m.payload['n']), <int>[0, 50]);
     expect(link.written.map((m) => m.seq), <int>[0, 1]);
+  });
+
+  test('a stalled link collects one ping, not one per beat', () {
+    FakeAsync().run((clock) {
+      final stalled = _SlowLink();
+      final pinging = PeerConnectionTransport(
+        connection: stalled,
+        localPeerId: 'host-1',
+        heartbeat: const Duration(seconds: 1),
+      );
+      unawaited(pinging.send(MessageType.input, const <String, Object?>{}));
+      clock.elapse(const Duration(milliseconds: 3500));
+      expect(stalled.written.map((m) => m.type), <String>['input']);
+
+      stalled.letOneThrough();
+      clock.flushMicrotasks();
+      stalled.letOneThrough();
+      clock.flushMicrotasks();
+      expect(stalled.written.map((m) => m.type), <String>['input', 'ping']);
+
+      unawaited(pinging.disconnect());
+      clock.elapse(const Duration(seconds: 1));
+    });
   });
 
   test('state never overtakes a message sent before it', () async {
