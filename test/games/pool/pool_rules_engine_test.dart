@@ -17,14 +17,68 @@ ShotOutcome shot({
 void main() {
   late PoolRulesEngine rules;
 
-  setUp(() => rules = PoolRulesEngine());
+  // Play the break first: it follows its own rules, and potting one ball on it
+  // leaves player one shooting at an open table.
+  setUp(
+    () => rules = PoolRulesEngine()..applyShot(shot(pocketed: <int>{15})),
+  );
 
   group('opening state', () {
     test('player one shoots at an open table', () {
+      rules = PoolRulesEngine();
+      expect(rules.isBreak, isTrue);
       expect(rules.state.currentPlayer, PoolPlayer.one);
       expect(rules.state.isTableOpen, isTrue);
       expect(rules.state.winner, isNull);
       expect(rules.state.ballInHand, isFalse);
+    });
+  });
+
+  group('the break', () {
+    setUp(() => rules = PoolRulesEngine());
+
+    test('leaves the table open even if a ball drops', () {
+      rules.applyShot(shot(pocketed: <int>{3}));
+
+      expect(rules.state.isTableOpen, isTrue);
+      expect(rules.state.pocketed, <int>{3});
+      expect(rules.state.currentPlayer, PoolPlayer.one);
+    });
+
+    test('an 8-ball that drops is not counted, and play goes on', () {
+      rules.applyShot(shot(pocketed: <int>{8}));
+
+      expect(rules.state.isGameOver, isFalse);
+      expect(rules.state.pocketed, isEmpty);
+      expect(rules.state.currentPlayer, PoolPlayer.one);
+    });
+
+    test('an 8-ball that drops with a scratch is only a foul', () {
+      rules.applyShot(shot(pocketed: <int>{8}, cuePocketed: true));
+
+      expect(rules.state.isGameOver, isFalse);
+      expect(rules.state.lastFoul, PoolFoul.scratch);
+      expect(rules.state.currentPlayer, PoolPlayer.two);
+    });
+
+    test('is not a foul for being weak', () {
+      rules.applyShot(shot(railContacted: false));
+
+      expect(rules.state.lastFoul, isNull);
+      expect(rules.state.currentPlayer, PoolPlayer.two);
+    });
+
+    test('is still to come if the rack was missed', () {
+      rules.applyShot(shot(firstBallStruck: null));
+      expect(rules.isBreak, isTrue);
+
+      rules.applyShot(shot());
+      expect(rules.isBreak, isFalse);
+    });
+
+    test('can be given to either player', () {
+      rules = PoolRulesEngine(breaker: PoolPlayer.two);
+      expect(rules.state.currentPlayer, PoolPlayer.two);
     });
   });
 
@@ -208,6 +262,30 @@ void main() {
       );
 
       expect(rules.state.winner, PoolPlayer.two);
+    });
+
+    test('potting the 8-ball off the wrong ball loses', () {
+      clearSolids();
+
+      rules.applyShot(
+        shot(pocketed: <int>{PoolRulesEngine.eightBall}, firstBallStruck: 12),
+      );
+
+      expect(rules.state.winner, PoolPlayer.two);
+      expect(rules.state.lastFoul, PoolFoul.wrongBallFirst);
+    });
+
+    test('the balls left to pot end with the 8-ball', () {
+      expect(rules.state.remainingFor(PoolPlayer.one), isNull);
+      rules.applyShot(shot(pocketed: <int>{3}));
+      expect(rules.state.remainingFor(PoolPlayer.one), <int>[1, 2, 4, 5, 6, 7]);
+      expect(
+        rules.state.remainingFor(PoolPlayer.two),
+        <int>[9, 10, 11, 12, 13, 14],
+        reason: 'the 15 went down on the break',
+      );
+      clearSolids();
+      expect(rules.state.remainingFor(PoolPlayer.one), <int>[8]);
     });
 
     test('the game is frozen once it is over', () {
