@@ -23,41 +23,115 @@ abstract final class PoolTable {
   /// Where the rack's apex sits, and where a spotted 8-ball returns to.
   static const (double, double) footSpot = (halfWidth / 2, 0);
 
-  /// A ball drops when its centre comes within a pocket's radius. Corners are
-  /// larger because the two cushions hold a ball's centre away from them. Both
-  /// are a little more forgiving than a real table, for aiming with a thumb.
-  static const double _cornerRadius = 0.86;
-  static const double _sideRadius = 0.64;
+  /// The holes, set just outside the cushion line as in the rendered table
+  /// (`tool/art/pool_table.py`). A ball drops once its centre is over one.
+  static const double _cornerInset = 0.17;
+  static const double _sideInset = 0.42;
+  static const double _cornerRadius = 0.66;
+  static const double _sideRadius = 0.58;
 
   /// Each pocket's centre and radius.
   static const List<({double x, double y, double radius})> pockets =
       <({double x, double y, double radius})>[
-        (x: -halfWidth, y: -halfHeight, radius: _cornerRadius),
-        (x: halfWidth, y: -halfHeight, radius: _cornerRadius),
-        (x: -halfWidth, y: halfHeight, radius: _cornerRadius),
-        (x: halfWidth, y: halfHeight, radius: _cornerRadius),
-        (x: 0, y: -halfHeight, radius: _sideRadius),
-        (x: 0, y: halfHeight, radius: _sideRadius),
+        (
+          x: -halfWidth - _cornerInset,
+          y: -halfHeight - _cornerInset,
+          radius: _cornerRadius,
+        ),
+        (
+          x: halfWidth + _cornerInset,
+          y: -halfHeight - _cornerInset,
+          radius: _cornerRadius,
+        ),
+        (
+          x: -halfWidth - _cornerInset,
+          y: halfHeight + _cornerInset,
+          radius: _cornerRadius,
+        ),
+        (
+          x: halfWidth + _cornerInset,
+          y: halfHeight + _cornerInset,
+          radius: _cornerRadius,
+        ),
+        (x: 0, y: -halfHeight - _sideInset, radius: _sideRadius),
+        (x: 0, y: halfHeight + _sideInset, radius: _sideRadius),
       ];
 
+  /// How far each cushion stops short of a pocket's middle, and how much
+  /// nearer it comes for every unit behind its nose. The slant is what makes a
+  /// jaw: a ball can rattle between two of them and stay out.
+  static const double _cornerGap = 0.86;
+  static const double _cornerSlant = 0.8;
+  static const double _sideGap = 0.66;
+  static const double _sideSlant = 0.35;
+
+  /// How deep the cushions are for the simulation: enough that nothing gets
+  /// through one.
+  static const double _cushionDepth = 1;
+
+  /// The six cushions. Each is four corners: along its nose, which is the edge
+  /// of the playing surface, then back along its far side.
+  static final List<List<(double, double)>> cushions = <List<(double, double)>>[
+    for (final side in const <double>[-1, 1]) ...<List<(double, double)>>[
+      for (final end in const <double>[-1, 1])
+        <(double, double)>[
+          (end * _sideGap, side * halfHeight),
+          (end * (halfWidth - _cornerGap), side * halfHeight),
+          (
+            end * (halfWidth - _cornerGap + _cushionDepth * _cornerSlant),
+            side * (halfHeight + _cushionDepth),
+          ),
+          (
+            end * (_sideGap - _cushionDepth * _sideSlant),
+            side * (halfHeight + _cushionDepth),
+          ),
+        ],
+      <(double, double)>[
+        (side * halfWidth, -halfHeight + _cornerGap),
+        (side * halfWidth, halfHeight - _cornerGap),
+        (
+          side * (halfWidth + _cushionDepth),
+          halfHeight - _cornerGap + _cushionDepth * _cornerSlant,
+        ),
+        (
+          side * (halfWidth + _cushionDepth),
+          -halfHeight + _cornerGap - _cushionDepth * _cornerSlant,
+        ),
+      ],
+    ],
+  ];
+
+  /// A ball this far past the cushion line can only be going down, even if a
+  /// very fast one has skipped over the edge of the hole.
+  static const double _pointOfNoReturn = 0.3;
+
   /// Whether a ball centred at ([x], [y]) has dropped.
-  static bool isPocketed(double x, double y) => pockets.any(
-    (pocket) => _distance(x, y, pocket.x, pocket.y) < pocket.radius,
-  );
+  static bool isPocketed(double x, double y) =>
+      x.abs() > halfWidth + _pointOfNoReturn ||
+      y.abs() > halfHeight + _pointOfNoReturn ||
+      pockets.any(
+        (pocket) => _distance(x, y, pocket.x, pocket.y) < pocket.radius,
+      );
+
+  /// The breaker plays from behind this line, at the head end.
+  static const double headString = -halfWidth / 2;
 
   /// Kept between a placed ball and its neighbours, so that rounding a
   /// position for the wire can never turn a legal spot into an overlap.
   static const double _placementGap = 0.01;
 
   /// Whether a ball could rest at ([x], [y]): on the cloth, clear of every
-  /// pocket, and touching no ball in [snapshot] other than [ignoring].
+  /// pocket, and touching no ball in [snapshot] other than [ignoring]. For a
+  /// break it must also be [behindHeadString].
   static bool isClear(
     PoolSnapshot snapshot,
     double x,
     double y, {
     required int ignoring,
+    bool behindHeadString = false,
   }) {
     if (!x.isFinite || !y.isFinite) return false;
+    if (behindHeadString && x > headString) return false;
     if (x.abs() > halfWidth - ballRadius) return false;
     if (y.abs() > halfHeight - ballRadius) return false;
     if (isPocketed(x, y)) return false;
@@ -96,11 +170,17 @@ class AimPreview {
     final dx = math.cos(angle);
     final dy = math.sin(angle);
 
-    var travel = _distanceToCushion(cue.x, cue.y, dx, dy);
+    var travel = _distanceToEdge(cue.x, cue.y, dx, dy);
     BallSnapshot? target;
     for (final ball in snapshot.balls.skip(1)) {
       if (ball.pocketed) continue;
-      final distance = _distanceToBall(cue, ball, dx, dy);
+      final distance = _distanceToCircle(
+        ball.x - cue.x,
+        ball.y - cue.y,
+        dx,
+        dy,
+        reach: PoolTable.ballRadius * 2,
+      );
       if (distance == null || distance >= travel) continue;
       travel = distance;
       target = ball;
@@ -135,32 +215,86 @@ class AimPreview {
   final double targetDirX;
   final double targetDirY;
 
-  static double _distanceToCushion(double x, double y, double dx, double dy) {
-    double along(double position, double direction, double half) {
-      if (direction == 0) return double.infinity;
-      final limit = (half - PoolTable.ballRadius) * direction.sign;
-      return math.max(0, (limit - position) / direction);
+  /// Distance the cue ball rolls before it meets a cushion or drops.
+  static double _distanceToEdge(double x, double y, double dx, double dy) {
+    var nearest = double.infinity;
+    void consider(double? distance) {
+      if (distance != null && distance < nearest) nearest = distance;
     }
 
-    return math.min(
-      along(x, dx, PoolTable.halfWidth),
-      along(y, dy, PoolTable.halfHeight),
-    );
+    for (final pocket in PoolTable.pockets) {
+      consider(
+        _distanceToCircle(
+          pocket.x - x,
+          pocket.y - y,
+          dx,
+          dy,
+          reach: pocket.radius,
+        ),
+      );
+    }
+    for (final corners in PoolTable.cushions) {
+      // The far side of a cushion can never be reached.
+      for (final (from, to) in <(int, int)>[(0, 1), (1, 2), (3, 0)]) {
+        consider(_distanceToWall(corners[from], corners[to], x, y, dx, dy));
+      }
+      for (final (cornerX, cornerY) in corners.take(2)) {
+        consider(
+          _distanceToCircle(
+            cornerX - x,
+            cornerY - y,
+            dx,
+            dy,
+            reach: PoolTable.ballRadius,
+          ),
+        );
+      }
+    }
+    // Every way off the table is blocked by one of those.
+    return nearest.isFinite ? nearest : 0;
   }
 
-  /// Distance the cue ball rolls before touching [ball], or null if it misses.
-  static double? _distanceToBall(
-    BallSnapshot cue,
-    BallSnapshot ball,
+  /// Distance a ball at ([x], [y]) rolls before touching the straight wall
+  /// between [from] and [to], or null if it misses.
+  static double? _distanceToWall(
+    (double, double) from,
+    (double, double) to,
+    double x,
+    double y,
     double dx,
     double dy,
   ) {
-    final toX = ball.x - cue.x;
-    final toY = ball.y - cue.y;
+    final length = PoolTable._distance(from.$1, from.$2, to.$1, to.$2);
+    final alongX = (to.$1 - from.$1) / length;
+    final alongY = (to.$2 - from.$2) / length;
+    // How far the ball is from the wall's line, and how fast it closes in.
+    final offset = (x - from.$1) * alongY - (y - from.$2) * alongX;
+    final closing = -(dx * alongY - dy * alongX) * offset.sign;
+    if (closing <= 0) return null;
+    final travel = math
+        .max(
+          0,
+          (offset.abs() - PoolTable.ballRadius) / closing,
+        )
+        .toDouble();
+    final reached =
+        (x + dx * travel - from.$1) * alongX +
+        (y + dy * travel - from.$2) * alongY;
+    return reached < 0 || reached > length ? null : travel;
+  }
+
+  /// Distance travelled along (dx, dy) before coming within [reach] of a point
+  /// that lies ([toX], [toY]) away, or null if it never does.
+  static double? _distanceToCircle(
+    double toX,
+    double toY,
+    double dx,
+    double dy, {
+    required double reach,
+  }) {
     final along = toX * dx + toY * dy;
     if (along <= 0) return null;
     final offLineSquared = toX * toX + toY * toY - along * along;
-    const reach = PoolTable.ballRadius * 2;
     final depthSquared = reach * reach - offLineSquared;
     if (depthSquared <= 0) return null;
     return math.max(0, along - math.sqrt(depthSquared));

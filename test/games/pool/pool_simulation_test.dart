@@ -118,6 +118,74 @@ void main() {
       expect(sim.railContacted, isTrue);
     });
 
+    group('pockets', () {
+      /// Whether the cue ball, alone in its half, drops when rolled from
+      /// ([x], [y]) towards ([toX], [toY]).
+      bool drops(double x, double y, double toX, double toY) {
+        final sim = PoolSimulation();
+        expect(sim.placeCue(x, y), isTrue);
+        final angle = math.atan2(toY - y, toX - x);
+        _playOut(sim, ShotCommand(angle: angle, power: 0.12));
+        return sim.snapshot().balls.first.pocketed;
+      }
+
+      test('take a well-aimed ball', () {
+        expect(drops(-6, -1, -10, -5), isTrue, reason: 'corner');
+        expect(drops(-6, -4.7, -10, -4.72), isTrue, reason: 'down the rail');
+        expect(drops(0, -1, 0, -5), isTrue, reason: 'side');
+      });
+
+      test('turn away one that clips a jaw', () {
+        expect(drops(-6, -1, -9.1, -5), isFalse, reason: 'corner');
+        expect(drops(0, -1, 0.75, -5), isFalse, reason: 'side');
+      });
+
+      test('a ball rolling along the rail passes the side pocket', () {
+        final sim = PoolSimulation()
+          ..placeCue(3, -4.7)
+          ..step(const <ShotCommand>[
+            ShotCommand(angle: math.pi, power: 0.09),
+          ]);
+        while (!sim.isAtRest) {
+          sim.step();
+        }
+        final cue = sim.snapshot().balls.first;
+        expect(cue.pocketed, isFalse);
+        expect(cue.x, lessThan(-1));
+      });
+
+      test('nothing ever leaves the table or fails to stop', () {
+        final random = math.Random(7);
+        final sim = PoolSimulation();
+        for (var shot = 0; shot < 25; shot++) {
+          _playOut(
+            sim,
+            ShotCommand(
+              angle: random.nextDouble() * 2 * math.pi,
+              power: 1,
+              side: random.nextDouble() * 2 - 1,
+              height: random.nextDouble() * 2 - 1,
+            ),
+          );
+          for (final ball in sim.snapshot().balls) {
+            expect(ball.x.abs(), lessThan(PoolTable.halfWidth + 0.6));
+            expect(ball.y.abs(), lessThan(PoolTable.halfHeight + 0.6));
+          }
+          sim.respawnCue();
+        }
+      });
+    });
+
+    test('reports how hard things met, once', () {
+      final sim = PoolSimulation()
+        ..step(const <ShotCommand>[ShotCommand(angle: 0, power: 0.8)]);
+      while (sim.firstBallStruck == null) {
+        sim.step();
+      }
+      expect(sim.takeHits().ball, greaterThan(0.5));
+      expect(sim.takeHits(), (ball: 0.0, cushion: 0.0));
+    });
+
     group('spin', () {
       /// Where the cue ball ends up along its line after hitting a lone ball
       /// straight on, measured from where it hit.
@@ -175,7 +243,12 @@ void main() {
 
         expect(sim.placeCue(apex.x - 0.3, apex.y), isFalse, reason: 'overlap');
         expect(sim.placeCue(-9.9, 0), isFalse, reason: 'inside a cushion');
-        expect(sim.placeCue(-9.6, -4.6), isFalse, reason: 'over a pocket');
+        expect(sim.placeCue(-9.71, -4.71), isFalse, reason: 'over a pocket');
+        expect(
+          sim.placeCue(-4, 0, behindHeadString: true),
+          isFalse,
+          reason: 'in front of the head string',
+        );
         expect(sim.placeCue(double.nan, 0), isFalse);
         expect(sim.snapshot(), before);
 

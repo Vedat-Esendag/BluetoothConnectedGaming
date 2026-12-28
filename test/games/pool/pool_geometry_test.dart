@@ -29,6 +29,22 @@ void main() {
       );
     });
 
+    test('runs on into a pocket, and stops at a jaw', () {
+      final table = rack.withCueAt(-6, -1);
+      double endFor(double toX, double toY) => AimPreview.trace(
+        table,
+        math.atan2(toY + 1, toX + 6),
+      )!.endY;
+      expect(endFor(-10, -5), lessThan(-4.6), reason: 'over the corner hole');
+
+      final jaw = AimPreview.trace(table, math.atan2(-4, -3.5))!;
+      final (noseX, noseY) = (-PoolTable.halfWidth + 0.86, -5.0);
+      final gap = math.sqrt(
+        math.pow(jaw.endX - noseX, 2) + math.pow(jaw.endY - noseY, 2),
+      );
+      expect(gap, closeTo(PoolTable.ballRadius, 1e-6));
+    });
+
     test('has nothing to show without a cue ball', () {
       final scratched = PoolSnapshot(
         balls: <BallSnapshot>[

@@ -8,14 +8,14 @@ import 'package:forge2d/forge2d.dart';
 /// The headless, deterministic Pool physics core (ADR-0008).
 ///
 /// Owns a top-down (gravity-free) forge2d world: a cue ball, fifteen object
-/// balls, four rails and six pockets. [step] advances one fixed timestep and
+/// balls, six cushions and six pockets. [step] advances one fixed timestep and
 /// returns an authoritative [PoolSnapshot]. It imports `forge2d` only — never
 /// Flame — and is **role-agnostic**: it knows nothing of `GameSession`, host vs
 /// client, or the transport. The caller drives it.
 class PoolSimulation {
   PoolSimulation() {
     _rackBalls();
-    _buildRails();
+    _buildCushions();
     _world.setContactListener(_contacts);
   }
 
@@ -47,8 +47,6 @@ class PoolSimulation {
   /// How much of a ball's roll a cushion turns around with it.
   static const double _railRollReturned = 0.45;
 
-  static const double _railThickness = 1;
-
   static const int _ballCategory = 0x0002;
   static const int _railCategory = 0x0004;
 
@@ -64,7 +62,7 @@ class PoolSimulation {
 
   final World _world = World(Vector2.zero());
   final List<_Ball> _balls = <_Ball>[];
-  final _FirstContactListener _contacts = _FirstContactListener();
+  final _ShotContacts _contacts = _ShotContacts();
 
   /// Advances the world by one fixed step, applying any [commands] first, and
   /// returns the resulting snapshot. Pure function of (current state, commands).
@@ -97,14 +95,18 @@ class PoolSimulation {
   /// Reset per-shot contact tracking. Call immediately before applying a shot.
   void beginShot() => _contacts.reset();
 
-  /// The current authoritative state of every ball.
+  /// How hard balls and cushions have been hit since this was last asked.
+  PoolHits takeHits() => _contacts.takeHits();
+
+  /// The current authoritative state of every ball. One that is down is given
+  /// where it dropped.
   PoolSnapshot snapshot() => PoolSnapshot(
     balls: <BallSnapshot>[
       for (final ball in _balls)
         BallSnapshot(
           id: ball.id,
-          x: ball.pocketed ? 0 : ball.body.position.x,
-          y: ball.pocketed ? 0 : ball.body.position.y,
+          x: ball.body.position.x,
+          y: ball.body.position.y,
           pocketed: ball.pocketed,
         ),
     ],
@@ -166,12 +168,10 @@ class PoolSimulation {
 
   /// A cushion reverses a ball's travel but only part of its roll.
   void _turnRollAtRails() {
-    for (final (id, rail) in _contacts.takeRailHits()) {
+    for (final (id, normal) in _contacts.takeRailHits()) {
       final ball = _balls[id];
-      final roll = ball.roll;
-      ball.roll = rail.isEnd
-          ? Vector2(-roll.x * _railRollReturned, roll.y)
-          : Vector2(roll.x, -roll.y * _railRollReturned);
+      final into = ball.roll.dot(normal);
+      ball.roll = ball.roll - normal * (into * (1 + _railRollReturned));
     }
   }
 
@@ -202,9 +202,16 @@ class PoolSimulation {
   /// Puts the cue ball at ([x], [y]) and returns whether that was possible.
   ///
   /// Refused, changing nothing, unless the spot is on the cloth and clear of
-  /// every ball and pocket.
-  bool placeCue(double x, double y) {
-    if (!PoolTable.isClear(snapshot(), x, y, ignoring: 0)) return false;
+  /// every ball and pocket, and [behindHeadString] if that is asked for.
+  bool placeCue(double x, double y, {bool behindHeadString = false}) {
+    final isClear = PoolTable.isClear(
+      snapshot(),
+      x,
+      y,
+      ignoring: 0,
+      behindHeadString: behindHeadString,
+    );
+    if (!isClear) return false;
     _putBall(0, x, y);
     return true;
   }
@@ -300,49 +307,21 @@ class PoolSimulation {
       );
   }
 
-  void _buildRails() {
-    const t = _railThickness;
-    const halfWidth = PoolTable.halfWidth;
-    const halfHeight = PoolTable.halfHeight;
-    _addRail(
-      Vector2(0, -halfHeight - t / 2),
-      halfWidth + t,
-      t / 2,
-      isEnd: false,
-    );
-    _addRail(
-      Vector2(0, halfHeight + t / 2),
-      halfWidth + t,
-      t / 2,
-      isEnd: false,
-    );
-    _addRail(
-      Vector2(-halfWidth - t / 2, 0),
-      t / 2,
-      halfHeight + t,
-      isEnd: true,
-    );
-    _addRail(Vector2(halfWidth + t / 2, 0), t / 2, halfHeight + t, isEnd: true);
-  }
-
-  void _addRail(
-    Vector2 center,
-    double halfW,
-    double halfH, {
-    required bool isEnd,
-  }) {
-    _world.createBody(BodyDef()..position = center)
-      ..userData = _RailTag(isEnd: isEnd)
-      ..createFixture(
-        FixtureDef(
-          PolygonShape()..setAsBoxXY(halfW, halfH),
-          friction: 0.2,
-          restitution: _railRestitution,
-          filter: Filter()
-            ..categoryBits = _railCategory
-            ..maskBits = _ballCategory,
-        ),
-      );
+  void _buildCushions() {
+    for (final corners in PoolTable.cushions) {
+      _world.createBody(BodyDef())
+        ..userData = const _RailTag()
+        ..createFixture(
+          FixtureDef(
+            PolygonShape()..set(corners.map(_vector).toList()),
+            friction: 0.2,
+            restitution: _railRestitution,
+            filter: Filter()
+              ..categoryBits = _railCategory
+              ..maskBits = _ballCategory,
+          ),
+        );
+    }
   }
 }
 
@@ -366,27 +345,41 @@ class _BallTag {
   final int id;
 }
 
-/// Marks a body as a cushion, across the table's end or along its side.
+/// Marks a body as a cushion.
 class _RailTag {
-  const _RailTag({required this.isEnd});
-
-  final bool isEnd;
+  const _RailTag();
 }
 
-/// Records the two physics facts 8-ball's foul rules need: what the cue ball
-/// touched first, and whether anything reached a cushion after that.
-///
-/// Contacts are the only place these can be observed — by the time the table is
-/// at rest, the information is gone.
-class _FirstContactListener extends ContactListener {
+/// How hard things met during a step, as shares of a hard shot from 0 to 1.
+typedef PoolHits = ({double ball, double cushion});
+
+/// Records what only the moment of contact can tell: what the cue ball touched
+/// first and whether anything reached a cushion after that, which 8-ball's foul
+/// rules need, and how hard things met, which is what players hear.
+class _ShotContacts extends ContactListener {
+  /// The closing speed that counts as the hardest hit.
+  static const double _hardest = 45;
+
   int? firstStruck;
   bool railTouched = false;
-  final List<(int, _RailTag)> _railHits = <(int, _RailTag)>[];
 
-  /// Every ball that has met a cushion since the last call.
-  List<(int, _RailTag)> takeRailHits() {
-    final hits = List<(int, _RailTag)>.of(_railHits);
+  double _ballHit = 0;
+  double _cushionHit = 0;
+  final List<(int, Vector2)> _railHits = <(int, Vector2)>[];
+  final WorldManifold _manifold = WorldManifold();
+
+  /// Every ball that has met a cushion since the last call, and the direction
+  /// of the cushion's face there.
+  List<(int, Vector2)> takeRailHits() {
+    final hits = List<(int, Vector2)>.of(_railHits);
     _railHits.clear();
+    return hits;
+  }
+
+  /// The hardest hits since the last call.
+  PoolHits takeHits() {
+    final hits = (ball: _ballHit, cushion: _cushionHit);
+    _ballHit = _cushionHit = 0;
     return hits;
   }
 
@@ -399,17 +392,24 @@ class _FirstContactListener extends ContactListener {
   void beginContact(Contact contact) {
     final a = contact.bodyA.userData;
     final b = contact.bodyB.userData;
+    contact.getWorldManifold(_manifold);
+    final normal = _manifold.normal.clone();
+    final closing =
+        (contact.bodyA.linearVelocity - contact.bodyB.linearVelocity)
+            .dot(normal)
+            .abs();
+    final strength = math.min<double>(1, closing / _hardest);
 
-    if (a is _BallTag && b is _RailTag) _railHits.add((a.id, b));
-    if (b is _BallTag && a is _RailTag) _railHits.add((b.id, a));
-
-    if (firstStruck != null) {
-      if (a is _RailTag || b is _RailTag) railTouched = true;
+    if (a is _BallTag && b is _BallTag) {
+      _ballHit = math.max(_ballHit, strength);
+      // Only the cue ball's first contact decides legality.
+      if (a.id == 0) firstStruck ??= b.id;
+      if (b.id == 0) firstStruck ??= a.id;
       return;
     }
-    if (a is! _BallTag || b is! _BallTag) return;
-    // Only the cue ball's first contact decides legality.
-    if (a.id == 0) firstStruck = b.id;
-    if (b.id == 0) firstStruck = a.id;
+    _cushionHit = math.max(_cushionHit, strength);
+    if (firstStruck != null) railTouched = true;
+    if (a is _BallTag) _railHits.add((a.id, normal));
+    if (b is _BallTag) _railHits.add((b.id, normal));
   }
 }

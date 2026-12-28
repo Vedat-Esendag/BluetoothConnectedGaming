@@ -87,14 +87,8 @@ class PoolBallMotion {
   /// How quickly a smoothed ball catches up with its snapshot, in seconds.
   static const double _catchUpTime = 0.04;
 
-  /// The holes in the rendered table, just outside the cushion line. Only for
-  /// show: a ball drops where [PoolTable.pockets] says.
   static final List<Offset> _holes = <Offset>[
-    for (final pocket in PoolTable.pockets)
-      Offset(
-        pocket.x + 0.17 * pocket.x.sign,
-        pocket.y + (pocket.x == 0 ? 0.42 : 0.17) * pocket.y.sign,
-      ),
+    for (final pocket in PoolTable.pockets) Offset(pocket.x, pocket.y),
   ];
 
   final Map<int, ShownBall> _balls = <int, ShownBall>{};
