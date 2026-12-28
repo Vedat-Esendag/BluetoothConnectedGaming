@@ -135,10 +135,10 @@ void main() {
   });
 
   group('MessageType vocabulary', () {
-    test('defines exactly handshake, input, state, ping', () {
+    test('defines exactly handshake, input, state, ping, bye', () {
       expect(
         MessageType.values.map((t) => t.wire).toSet(),
-        {'handshake', 'input', 'state', 'ping'},
+        {'handshake', 'input', 'state', 'ping', 'bye'},
       );
     });
 

@@ -35,12 +35,18 @@ import 'package:flutter/foundation.dart';
 ///
 /// A `state` frame is a whole snapshot, so a newer one **replaces** one still
 /// waiting its turn: on a slow link the peer gets fewer frames, never old ones.
+///
+/// The transport also owns **liveness** (ADR-0012), because the radio does not
+/// reliably report a peer that was killed or walked off. Each side pings, and
+/// a peer silent for [maxSilentBeats] beats is gone; a peer leaving on purpose
+/// says so with `bye`. Neither type ever reaches a game.
 class PeerConnectionTransport implements PeerTransport {
   /// Wrap an already-connected [connection]. [localPeerId] must satisfy
   /// [PeerMessage]'s id pattern — it is stamped onto every outbound frame.
   PeerConnectionTransport({
     required PeerConnection connection,
     required String localPeerId,
+    Duration heartbeat = const Duration(seconds: 2),
   }) : _connection = connection,
        _localPeerId = localPeerId {
     _bytesSub = _connection.incomingBytes.listen(
@@ -48,7 +54,17 @@ class PeerConnectionTransport implements PeerTransport {
       onError: _onStreamError,
     );
     _stateSub = _connection.stateChanges.listen(_onStateChange);
+    _heartbeat = Timer.periodic(heartbeat, (_) => _beat());
   }
+
+  /// Beats without a single valid frame before the peer counts as gone.
+  ///
+  /// Counted in beats rather than wall-clock time so that a phone waking from
+  /// suspension gives its peer a chance to speak before giving up on it.
+  static const int maxSilentBeats = 4;
+
+  /// How long saying goodbye may hold up a disconnect.
+  static const Duration _byeTimeout = Duration(milliseconds: 500);
 
   final PeerConnection _connection;
   final String _localPeerId;
@@ -68,6 +84,10 @@ class PeerConnectionTransport implements PeerTransport {
   /// The `state` frame at the tail of the queue, if it has not started writing.
   _QueuedState? _waitingState;
 
+  late final Timer _heartbeat;
+  int _silentBeats = 0;
+  bool _pingQueued = false;
+
   int _outboundSeq = 0;
   String? _peerId;
   int _lastAcceptedSeq = -1;
@@ -84,7 +104,8 @@ class PeerConnectionTransport implements PeerTransport {
   Stream<PeerConnectionState> get connectionState => _connectionState.stream;
 
   @override
-  PeerConnectionState get state => _connection.state;
+  PeerConnectionState get state =>
+      _closed ? PeerConnectionState.disconnected : _connection.state;
 
   /// Number of inbound frames rejected by gates 2–5, for diagnostics and the
   /// smoke-test runbook (#26). A steadily climbing count on a healthy link
@@ -134,6 +155,13 @@ class PeerConnectionTransport implements PeerTransport {
         'written',
       );
     }
+    await _writeChunks(type, payload);
+  }
+
+  Future<void> _writeChunks(
+    MessageType type,
+    Map<String, Object?> payload,
+  ) async {
     final message = PeerMessage(
       type: type.wire,
       senderId: _localPeerId,
@@ -150,17 +178,61 @@ class PeerConnectionTransport implements PeerTransport {
   }
 
   @override
-  Future<void> disconnect() async {
+  Future<void> disconnect() => _end(sayBye: true);
+
+  /// Close the session once, whoever or whatever ended it.
+  Future<void> _end({required bool sayBye}) async {
     if (_closed) return;
     _closed = true;
+    _heartbeat.cancel();
     await _bytesSub?.cancel();
     await _stateSub?.cancel();
-    await _connection.close();
     if (!_connectionState.isClosed) {
       _connectionState.add(PeerConnectionState.disconnected);
     }
+    if (sayBye && _connection.state == PeerConnectionState.connected) {
+      await _sendBye();
+    }
+    await _connection.close();
     await _incoming.close();
     await _connectionState.close();
+  }
+
+  /// Tell the peer this is deliberate, so it need not wait out the silence.
+  /// Best effort: a link too stuck to carry it is a link the peer will time out.
+  Future<void> _sendBye() async {
+    // Behind the frame being written, or its remaining chunks would corrupt.
+    final bye = _writes.then(
+      (_) => _writeChunks(MessageType.bye, const <String, Object?>{}),
+    );
+    try {
+      await bye.timeout(_byeTimeout);
+    } on Object {
+      // Nothing to do: the link is being closed either way.
+    }
+  }
+
+  void _beat() {
+    if (++_silentBeats > maxSilentBeats) {
+      unawaited(_end(sayBye: false));
+      return;
+    }
+    // At most one ping waits, so a stalled link does not collect them.
+    if (_pingQueued) return;
+    _pingQueued = true;
+    unawaited(_ping());
+  }
+
+  Future<void> _ping() async {
+    try {
+      await _enqueue(
+        () => _writeFrame(MessageType.ping, const <String, Object?>{}),
+      );
+    } on Object {
+      // A dead link shows up as silence; there is nothing to add here.
+    } finally {
+      _pingQueued = false;
+    }
   }
 
   void _onBytes(Uint8List chunk) {
@@ -179,7 +251,14 @@ class PeerConnectionTransport implements PeerTransport {
     }
     for (final frame in frames) {
       final message = _accept(frame);
-      if (message != null && !_incoming.isClosed) _incoming.add(message);
+      if (message == null) continue;
+      _silentBeats = 0;
+      if (message.type == MessageType.ping.wire) continue;
+      if (message.type == MessageType.bye.wire) {
+        unawaited(_end(sayBye: false));
+        return;
+      }
+      if (!_incoming.isClosed) _incoming.add(message);
     }
   }
 
@@ -242,17 +321,18 @@ class PeerConnectionTransport implements PeerTransport {
   void _onStreamError(Object error, StackTrace stackTrace) => _fail(error);
 
   void _onStateChange(PeerConnectionState state) {
-    if (!_connectionState.isClosed) _connectionState.add(state);
     if (state == PeerConnectionState.disconnected) {
-      // The peer is gone; the reassembly buffer belongs to a dead stream.
-      _reassembler.reset();
+      // A reconnect is a new session (ADR-0010), so this one is over.
+      unawaited(_end(sayBye: false));
+      return;
     }
+    if (!_connectionState.isClosed) _connectionState.add(state);
   }
 
   void _fail(Object error) {
     if (_closed) return;
     if (!_incoming.isClosed) _incoming.addError(error);
-    unawaited(disconnect());
+    unawaited(_end(sayBye: false));
   }
 }
 

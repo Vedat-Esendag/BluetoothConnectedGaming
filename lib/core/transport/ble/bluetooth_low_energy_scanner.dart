@@ -21,6 +21,10 @@ class BluetoothLowEnergyScanner implements BleScanner {
   /// The largest ATT MTU Android accepts.
   static const int _largestMtu = 517;
 
+  /// How long any one step of connecting may take. CoreBluetooth never gives up
+  /// on a connect by itself, so a host that has gone would hang the lobby.
+  static const Duration _stepTimeout = Duration(seconds: 10);
+
   final ble.CentralManager _manager;
 
   final ble.UUID _serviceUuid = ble.UUID.fromString(GattContract.serviceUuid);
@@ -43,6 +47,7 @@ class BluetoothLowEnergyScanner implements BleScanner {
   @override
   Stream<DiscoveredHost> scan({required Duration timeout}) {
     final controller = StreamController<DiscoveredHost>();
+    final unnamed = <String>{};
     _discovered.clear();
     StreamSubscription<ble.DiscoveredEventArgs>? discoveredSub;
     Timer? deadline;
@@ -61,20 +66,21 @@ class BluetoothLowEnergyScanner implements BleScanner {
       discoveredSub = _manager.discovered.listen(
         (event) {
           final id = event.peripheral.uuid.toString();
-          if (_discovered.containsKey(id)) return;
+          // An advertised name comes from an unauthenticated device that has
+          // not connected yet — it never reaches a widget unscrubbed.
+          final name = sanitizeDisplayName(
+            event.advertisement.name,
+            fallback: '',
+          );
+          // The name travels in a separate packet, so the first sighting may
+          // lack it; report a host again only when its name turns up.
+          final isNew = !_discovered.containsKey(id);
+          if (!isNew && (name.isEmpty || !unnamed.remove(id))) return;
+          if (isNew && name.isEmpty) unnamed.add(id);
           _discovered[id] = event.peripheral;
           if (controller.isClosed) return;
           controller.add(
-            DiscoveredHost(
-              id: id,
-              // An advertised name comes from an unauthenticated device that
-              // has not connected yet — it never reaches a widget unscrubbed.
-              name: sanitizeDisplayName(
-                event.advertisement.name,
-                fallback: '',
-              ),
-              rssi: event.rssi,
-            ),
+            DiscoveredHost(id: id, name: name, rssi: event.rssi),
           );
         },
         onError: (Object error, StackTrace _) {
@@ -123,15 +129,19 @@ class BluetoothLowEnergyScanner implements BleScanner {
       );
     }
     try {
-      await _manager.connect(peripheral);
+      await _manager.connect(peripheral).timeout(_stepTimeout);
     } on Object catch (error) {
+      // A connect that timed out is still pending; withdraw it.
+      await disconnectQuietly(() => _manager.disconnect(peripheral));
       throw BleException(JoinFailureReason.connectionRefused, '$error');
     }
 
     _CentralPeerConnection? connection;
     try {
       await _requestLargeMtu(peripheral);
-      final services = await _manager.discoverGATT(peripheral);
+      final services = await _manager
+          .discoverGATT(peripheral)
+          .timeout(_stepTimeout);
       final service = services.where((s) => s.uuid == _serviceUuid).firstOrNull;
       final stateCharacteristic = service?.characteristics
           .where((c) => c.uuid == _stateUuid)
@@ -154,18 +164,21 @@ class BluetoothLowEnergyScanner implements BleScanner {
         stateCharacteristic: stateCharacteristic,
         inputCharacteristic: inputCharacteristic,
       );
-      await _manager.setCharacteristicNotifyState(
-        peripheral,
-        stateCharacteristic,
-        state: true,
-      );
+      await _manager
+          .setCharacteristicNotifyState(
+            peripheral,
+            stateCharacteristic,
+            state: true,
+          )
+          .timeout(_stepTimeout);
       return connection;
     } on BleException {
-      await _disconnectQuietly(peripheral);
+      await disconnectQuietly(() => _manager.disconnect(peripheral));
       rethrow;
     } on Object catch (error) {
       // A GATT error after connect must not leave the device connected.
-      await (connection?.close() ?? _disconnectQuietly(peripheral));
+      await (connection?.close() ??
+          disconnectQuietly(() => _manager.disconnect(peripheral)));
       throw BleException(
         JoinFailureReason.characteristicDiscoveryFailed,
         '$error',
@@ -177,17 +190,11 @@ class BluetoothLowEnergyScanner implements BleScanner {
   /// itself and has no such call. Failure only costs speed.
   Future<void> _requestLargeMtu(ble.Peripheral peripheral) async {
     try {
-      await _manager.requestMTU(peripheral, mtu: _largestMtu);
+      await _manager
+          .requestMTU(peripheral, mtu: _largestMtu)
+          .timeout(_stepTimeout);
     } on Object catch (error) {
       debugPrint('BluetoothLowEnergyScanner: MTU request skipped — $error');
-    }
-  }
-
-  Future<void> _disconnectQuietly(ble.Peripheral peripheral) async {
-    try {
-      await _manager.disconnect(peripheral);
-    } on Object catch (error) {
-      debugPrint('BluetoothLowEnergyScanner: disconnect failed — $error');
     }
   }
 
@@ -301,12 +308,8 @@ class _CentralPeerConnection implements PeerConnection {
     await _notifiedSub?.cancel();
     await _connectionSub?.cancel();
     await _mtuSub?.cancel();
-    try {
-      await _manager.disconnect(_peripheral);
-    } on Object catch (error) {
-      debugPrint('_CentralPeerConnection: disconnect failed — $error');
-    }
     _setState(PeerConnectionState.disconnected);
+    await disconnectQuietly(() => _manager.disconnect(_peripheral));
     _incoming.close();
     if (!_stateChanges.isClosed) await _stateChanges.close();
   }

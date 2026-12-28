@@ -100,6 +100,7 @@ class BluetoothLowEnergyHost implements BleHost {
       // The service UUID must be in the advertisement itself, not only in the
       // GATT table — iOS centrals can only scan by advertised service
       // (ADR-0006).
+      _accepting = true;
       await _manager.startAdvertising(
         ble.Advertisement(
           name: displayName,
@@ -107,8 +108,10 @@ class BluetoothLowEnergyHost implements BleHost {
         ),
       );
       _advertising = true;
-      _accepting = true;
+      // Stopped while the radio was starting, when there was nothing to stop.
+      if (!_accepting) await stopAdvertising();
     } on Object catch (error) {
+      _accepting = false;
       throw BleHostException(HostFailureReason.advertisingFailed, '$error');
     }
   }
@@ -245,13 +248,8 @@ class BluetoothLowEnergyHost implements BleHost {
     await connection?.close();
   }
 
-  Future<void> _disconnectCentral(ble.Central central) async {
-    try {
-      await _manager.disconnect(central);
-    } on Object catch (error) {
-      debugPrint('BluetoothLowEnergyHost: refusing a central failed — $error');
-    }
-  }
+  Future<void> _disconnectCentral(ble.Central central) =>
+      disconnectQuietly(() => _manager.disconnect(central));
 
   Future<void> _respond(ble.GATTWriteRequest request) async {
     try {
@@ -356,17 +354,13 @@ class _HostPeerConnection implements PeerConnection {
   @override
   Future<void> close() async {
     _onClosed();
-    try {
-      await _manager.disconnect(_central);
-    } on Object catch (error) {
-      debugPrint('_HostPeerConnection: disconnect failed — $error');
-    }
     if (_state != PeerConnectionState.disconnected) {
       _state = PeerConnectionState.disconnected;
       if (!_stateChanges.isClosed) {
         _stateChanges.add(PeerConnectionState.disconnected);
       }
     }
+    await disconnectQuietly(() => _manager.disconnect(_central));
     _incoming.close();
     if (!_stateChanges.isClosed) await _stateChanges.close();
   }

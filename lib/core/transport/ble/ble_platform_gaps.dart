@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_readiness_mapping.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_scanner.dart';
 import 'package:bluetooth_low_energy/bluetooth_low_energy.dart' as ble;
+import 'package:flutter/foundation.dart';
 
 /// How long to wait for the adapter state to catch up with a permission grant.
 const Duration _grantSettleTimeout = Duration(seconds: 2);
@@ -52,6 +52,21 @@ Stream<T> eventsIfSupported<T>(Stream<T> Function() read) {
     // ignore: avoid_catching_errors
   } on UnsupportedError {
     return Stream<T>.empty();
+  }
+}
+
+/// How long to wait for the radio to confirm a disconnect.
+const Duration _disconnectTimeout = Duration(seconds: 2);
+
+/// Ask the radio to drop a link, without letting it hold anything up.
+///
+/// iOS cannot drop a joiner from the host side, and it never answers a
+/// disconnect for a link that has already died.
+Future<void> disconnectQuietly(Future<void> Function() disconnect) async {
+  try {
+    await disconnect().timeout(_disconnectTimeout);
+  } on Object catch (error) {
+    debugPrint('BLE disconnect not confirmed — $error');
   }
 }
 

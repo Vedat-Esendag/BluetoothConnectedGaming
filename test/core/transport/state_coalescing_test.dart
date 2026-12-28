@@ -82,14 +82,14 @@ void main() {
     sendState(0);
     await pumpEventQueue();
     sendState(1);
-    unawaited(transport.send(MessageType.ping, const <String, Object?>{}));
+    unawaited(transport.send(MessageType.input, const <String, Object?>{}));
     sendState(2);
     await drain();
 
     expect(link.written.map((m) => m.type), <String>[
       'state',
       'state',
-      'ping',
+      'input',
       'state',
     ]);
     expect(link.written.last.payload['n'], 2);
