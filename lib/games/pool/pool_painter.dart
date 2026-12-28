@@ -1,65 +1,51 @@
 import 'dart:math' as math;
 
+import 'package:bluetooth_connected_gaming/games/pool/pool_art.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_ball_motion.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
-import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_viewport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/shot_command.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/painting.dart';
 
 /// Draws one frame of Pool. It only reads what it is given, so the look of the
 /// table can change without touching the game.
 class PoolPainter {
-  PoolPainter(this._canvas, this._viewport);
+  PoolPainter(this._canvas, this._viewport, this._art);
 
   final Canvas _canvas;
   final PoolViewport _viewport;
+  final PoolArt _art;
 
-  static const double _cueLength = 9;
   static const double _cuePullback = 3;
+  static const Color _guide = Color(0xF2FFFFFF);
 
-  static const Color _cloth = Color(0xFF14552B);
-  static const Color _pocket = Color(0xFF06210F);
-  static const Color _guide = Color(0xCCFFFFFF);
-  static const Color _cueWood = Color(0xFFD9B27C);
+  double get _ballRadius => PoolTable.ballRadius * _viewport.scale;
 
-  /// The usual ball colours: 1 to 7, and again as stripes on 9 to 15.
-  static const List<Color> _colors = <Color>[
-    Color(0xFFF2C21A),
-    Color(0xFF1F4FA8),
-    Color(0xFFD0312D),
-    Color(0xFF5B2C83),
-    Color(0xFFE9762B),
-    Color(0xFF1E7B45),
-    Color(0xFF7A1F2B),
-  ];
+  /// The table, its pockets and the floor round it.
+  void paintTable() => _art.paintTable(
+    _canvas,
+    _viewport.toScreen(0, 0),
+    _viewport.scale,
+    isUpright: _viewport.isUpright,
+  );
 
-  /// The cloth and its pockets.
-  void paintTable() {
-    _canvas.drawRect(
-      Rect.fromPoints(
-        _viewport.toScreen(-PoolTable.halfWidth, -PoolTable.halfHeight),
-        _viewport.toScreen(PoolTable.halfWidth, PoolTable.halfHeight),
-      ),
-      Paint()..color = _cloth,
-    );
-    for (final pocket in PoolTable.pockets) {
-      _canvas.drawCircle(
-        _viewport.toScreen(pocket.x, pocket.y),
-        pocket.radius * _viewport.scale,
-        Paint()..color = _pocket,
-      );
-    }
-  }
-
-  /// Every ball still on the table.
-  void paintBalls(PoolSnapshot snapshot) {
-    for (final ball in snapshot.balls) {
-      if (!ball.pocketed) {
-        _paintBall(ball.id, _viewport.toScreen(ball.x, ball.y));
+  /// Every ball in sight, including any still falling into a pocket.
+  void paintBalls(Iterable<ShownBall> balls) {
+    for (final ball in balls) {
+      if (ball.drop == 0) {
+        _art.paintBallShadow(_canvas, _screen(ball.position), _ballRadius);
       }
     }
+    balls.forEach(_paintBall);
   }
+
+  /// A ring round the cue ball, for when it may be picked up.
+  void paintPickUpRing(Offset cueBall) => _canvas.drawCircle(
+    _screen(cueBall),
+    _ballRadius * 2.1,
+    _line(const Color(0xB3FFFFFF)),
+  );
 
   /// The line of a shot up to its first contact, and the cue drawn back by its
   /// power. [strikeProgress] runs from 0 to 1 as the released cue swings in.
@@ -73,28 +59,34 @@ class PoolPainter {
     if (preview == null) return;
     final start = _viewport.toScreen(preview.startX, preview.startY);
     final end = _viewport.toScreen(preview.endX, preview.endY);
-    final radius = PoolTable.ballRadius * _viewport.scale;
-    final line = Paint()
-      ..color = _guide
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+    final line = _line(_guide);
 
+    final path = end - start;
+    // From the edge of the cue ball to the edge of the ghost ball.
+    if (path.distance > _ballRadius * 2) {
+      final edge = path / path.distance * _ballRadius;
+      _canvas.drawLine(start + edge * 1.5, end - edge, line);
+    }
     _canvas
-      ..drawLine(start, end, line)
-      ..drawCircle(end, radius, line);
+      ..drawCircle(end, _ballRadius, Paint()..color = const Color(0x26FFFFFF))
+      ..drawCircle(end, _ballRadius, line);
     if (preview.targetId != null) {
-      const reach = PoolTable.ballRadius * 5;
-      _canvas.drawLine(
-        end,
-        _viewport.toScreen(
-          preview.endX + preview.targetDirX * reach,
-          preview.endY + preview.targetDirY * reach,
-        ),
-        line,
+      Offset ahead(double reach) => _viewport.toScreen(
+        preview.endX + preview.targetDirX * reach * PoolTable.ballRadius,
+        preview.endY + preview.targetDirY * reach * PoolTable.ballRadius,
       );
+      _canvas.drawLine(ahead(3.4), ahead(8), line);
     }
     _paintCue(start, aim, 1 - strikeProgress.clamp(0.0, 1.0));
   }
+
+  Offset _screen(Offset table) => _viewport.toScreen(table.dx, table.dy);
+
+  Paint _line(Color color) => Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 2;
 
   void _paintCue(Offset ball, ShotCommand aim, double drawnBack) {
     // One table unit, in screen pixels, pointing back towards the shooter.
@@ -103,41 +95,31 @@ class PoolPainter {
         _viewport.toScreen(0, 0);
     final gap =
         PoolTable.ballRadius + (0.15 + aim.power * _cuePullback) * drawnBack;
-    _canvas.drawLine(
+    _art.paintCue(
+      _canvas,
       ball + backwards * gap,
-      ball + backwards * (gap + _cueLength),
-      Paint()
-        ..color = _cueWood
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = PoolTable.ballRadius * _viewport.scale * 0.5,
+      backwards.direction,
+      _viewport.scale,
     );
   }
 
-  void _paintBall(int id, Offset center) {
-    final radius = PoolTable.ballRadius * _viewport.scale;
-    final color = switch (id) {
-      PoolRulesEngine.cueBall => Colors.white,
-      PoolRulesEngine.eightBall => Colors.black,
-      _ => _colors[(id % 8) - 1],
-    };
-    if (!BallGroup.stripes.ids.contains(id)) {
-      _canvas.drawCircle(center, radius, Paint()..color = color);
-      return;
+  void _paintBall(ShownBall ball) {
+    final at = _screen(Offset.lerp(ball.position, ball.hole, ball.drop)!);
+    final radius = _ballRadius * (1 - ball.drop * 0.35);
+    _art.paintBall(
+      _canvas,
+      ball.id,
+      at,
+      radius,
+      spin: _viewport.isUpright ? ball.spin : ball.spin.turned(math.pi / 2),
+      place: (at - _viewport.toScreen(0, 0)) / _viewport.scale,
+    );
+    if (ball.drop > 0) {
+      _canvas.drawCircle(
+        at,
+        radius + 0.5,
+        Paint()..color = Color.fromRGBO(0, 0, 0, ball.drop),
+      );
     }
-    // A white ball with a coloured band across its middle.
-    final outline = Rect.fromCircle(center: center, radius: radius);
-    _canvas
-      ..drawCircle(center, radius, Paint()..color = Colors.white)
-      ..save()
-      ..clipPath(Path()..addOval(outline))
-      ..drawRect(
-        Rect.fromCenter(
-          center: center,
-          width: radius * 2,
-          height: radius * 1.1,
-        ),
-        Paint()..color = color,
-      )
-      ..restore();
   }
 }

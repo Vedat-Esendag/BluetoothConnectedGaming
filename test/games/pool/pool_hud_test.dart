@@ -14,6 +14,7 @@ void main() {
             body: PoolHud(
               state: const PoolGameState(currentPlayer: PoolPlayer.one),
               onRematch: () {},
+              onLeave: () {},
             ),
           ),
         ),
@@ -36,6 +37,7 @@ void main() {
                 winner: PoolPlayer.two,
               ),
               onRematch: () => rematched = true,
+              onLeave: () {},
             ),
           ),
         ),
@@ -58,6 +60,7 @@ void main() {
           body: PoolHud(
             state: state,
             onRematch: () {},
+            onLeave: () {},
             localSeat: localSeat,
             hostName: 'Vedat',
             guestName: 'Sam',
@@ -97,10 +100,33 @@ void main() {
       );
 
       await show(tester, state, localSeat: PoolPlayer.one);
-      expect(find.text('You: on the 8-ball'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('You: on the 8-ball, to shoot'),
+        findsOneWidget,
+      );
 
       await show(tester, state, localSeat: PoolPlayer.two);
-      expect(find.text('You: stripes, 6 left'), findsOneWidget);
+      expect(find.bySemanticsLabel('You: stripes, 6 left'), findsOneWidget);
+    });
+
+    testWidgets('shows the power of a shot instead of older news', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PoolHud(
+            state: const PoolGameState(
+              currentPlayer: PoolPlayer.one,
+              lastFoul: PoolFoul.scratch,
+            ),
+            onRematch: () {},
+            onLeave: () {},
+            power: 0.604,
+          ),
+        ),
+      );
+      expect(find.text('60%'), findsOneWidget);
+      expect(find.textContaining('Foul'), findsNothing);
     });
 
     testWidgets('says why a game was lost', (tester) async {

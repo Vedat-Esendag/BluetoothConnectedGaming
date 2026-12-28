@@ -93,6 +93,15 @@ class _ProbeGame implements MiniGameDescriptor {
   String get title => 'Probe';
 
   @override
+  String get tagline => 'For tests';
+
+  @override
+  String get artwork => 'assets/pool/rack.webp';
+
+  @override
+  String? get backdrop => null;
+
+  @override
   bool get supportsMultiplayer => true;
 
   @override

@@ -3,137 +3,70 @@ import 'package:flutter/material.dart';
 
 /// Builds the app's [ThemeData] from NearPlay's tokens.
 ///
-/// Every Material default that would otherwise show through — the purple seed
-/// palette, the stock type ramp, square-ish corners — is replaced here, so a
-/// widget that does not style itself still comes out looking like NearPlay
-/// rather than like a fresh `flutter create`.
+/// Every Material default that would otherwise show through — the seed palette,
+/// ink splashes, square-ish corners — is replaced here, so a widget that does
+/// not style itself still looks at home on an iPhone.
 ThemeData buildNearPlayTheme() {
-  const scheme = ColorScheme.dark(
-    primary: NearPlayColors.brass,
-    onPrimary: NearPlayColors.onBrass,
-    primaryContainer: NearPlayColors.brassDeep,
-    onPrimaryContainer: NearPlayColors.onBrass,
-    secondary: NearPlayColors.connected,
-    onSecondary: NearPlayColors.canvas,
-    surface: NearPlayColors.surface,
+  const scheme = ColorScheme.light(
+    primary: NearPlayColors.accent,
+    secondary: NearPlayColors.accentTint,
+    onSecondary: NearPlayColors.onAccentTint,
     onSurface: NearPlayColors.textPrimary,
-    surfaceContainerHighest: NearPlayColors.surfaceRaised,
     onSurfaceVariant: NearPlayColors.textSecondary,
     outline: NearPlayColors.border,
     error: NearPlayColors.alert,
-    onError: NearPlayColors.canvas,
   );
+  const buttonSize = Size(64, 50);
 
-  return ThemeData(
-    useMaterial3: true,
+  final base = ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: NearPlayColors.canvas,
-    canvasColor: NearPlayColors.canvas,
-    dividerColor: NearPlayColors.border,
-    splashFactory: InkSparkle.splashFactory,
+    splashFactory: NoSplash.splashFactory,
+    highlightColor: const Color(0x14000000),
     textTheme: const TextTheme(
       displaySmall: NearPlayText.display,
       headlineMedium: NearPlayText.title,
-      titleLarge: NearPlayText.title,
-      titleMedium: NearPlayText.subtitle,
+      titleLarge: NearPlayText.subtitle,
+      titleMedium: NearPlayText.label,
+      bodyLarge: NearPlayText.body,
       bodyMedium: NearPlayText.body,
-      bodySmall: NearPlayText.caption,
+      bodySmall: NearPlayText.detail,
       labelLarge: NearPlayText.label,
     ),
-    appBarTheme: const AppBarTheme(
+  );
+  // Styles given to a component replace the text theme instead of adding to it,
+  // so they have to come from the theme to keep the system font.
+  final label = base.textTheme.labelLarge;
+
+  return base.copyWith(
+    appBarTheme: AppBarTheme(
       backgroundColor: NearPlayColors.canvas,
       foregroundColor: NearPlayColors.textPrimary,
       elevation: 0,
-      centerTitle: false,
-      titleTextStyle: NearPlayText.title,
-    ),
-    cardTheme: const CardThemeData(
-      color: NearPlayColors.surface,
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: NearPlayRadius.cardBorder,
-        side: BorderSide(color: NearPlayColors.border),
-      ),
-    ),
-    listTileTheme: const ListTileThemeData(
-      iconColor: NearPlayColors.textSecondary,
-      titleTextStyle: NearPlayText.subtitle,
-      subtitleTextStyle: NearPlayText.body,
-      contentPadding: EdgeInsets.symmetric(
-        horizontal: NearPlaySpacing.lg,
-        vertical: NearPlaySpacing.sm,
-      ),
+      scrolledUnderElevation: 0,
+      centerTitle: true,
+      titleTextStyle: label,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: NearPlayColors.brass,
-        foregroundColor: NearPlayColors.onBrass,
-        textStyle: NearPlayText.label,
-        minimumSize: const Size.fromHeight(52),
-        shape: const RoundedRectangleBorder(
-          borderRadius: NearPlayRadius.cardBorder,
-        ),
-      ),
-    ),
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: NearPlayColors.textPrimary,
-        textStyle: NearPlayText.label,
-        minimumSize: const Size.fromHeight(52),
-        side: const BorderSide(color: NearPlayColors.border),
-        shape: const RoundedRectangleBorder(
-          borderRadius: NearPlayRadius.cardBorder,
-        ),
+        backgroundColor: NearPlayColors.accent,
+        foregroundColor: NearPlayColors.onAccent,
+        disabledBackgroundColor: NearPlayColors.fill,
+        disabledForegroundColor: NearPlayColors.textSecondary,
+        textStyle: label,
+        minimumSize: buttonSize,
+        shape: const StadiumBorder(),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: NearPlayColors.brass,
-        textStyle: NearPlayText.label,
+        backgroundColor: NearPlayColors.accentTint,
+        foregroundColor: NearPlayColors.onAccentTint,
+        textStyle: label,
+        minimumSize: buttonSize,
+        padding: const EdgeInsets.symmetric(horizontal: NearPlaySpacing.xl),
+        shape: const StadiumBorder(),
       ),
-    ),
-    inputDecorationTheme: const InputDecorationTheme(
-      filled: true,
-      fillColor: NearPlayColors.surface,
-      hintStyle: NearPlayText.body,
-      labelStyle: NearPlayText.body,
-      contentPadding: EdgeInsets.symmetric(
-        horizontal: NearPlaySpacing.lg,
-        vertical: NearPlaySpacing.md,
-      ),
-      border: OutlineInputBorder(
-        borderRadius: NearPlayRadius.cardBorder,
-        borderSide: BorderSide(color: NearPlayColors.border),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: NearPlayRadius.cardBorder,
-        borderSide: BorderSide(color: NearPlayColors.border),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: NearPlayRadius.cardBorder,
-        borderSide: BorderSide(color: NearPlayColors.brass, width: 2),
-      ),
-    ),
-    chipTheme: const ChipThemeData(
-      backgroundColor: NearPlayColors.surfaceRaised,
-      side: BorderSide(color: NearPlayColors.border),
-      labelStyle: NearPlayText.label,
-      shape: RoundedRectangleBorder(
-        borderRadius: NearPlayRadius.pillBorder,
-      ),
-      padding: EdgeInsets.symmetric(
-        horizontal: NearPlaySpacing.md,
-        vertical: NearPlaySpacing.sm,
-      ),
-    ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(
-      color: NearPlayColors.brass,
-    ),
-    snackBarTheme: const SnackBarThemeData(
-      backgroundColor: NearPlayColors.surfaceRaised,
-      contentTextStyle: NearPlayText.body,
-      behavior: SnackBarBehavior.floating,
     ),
   );
 }

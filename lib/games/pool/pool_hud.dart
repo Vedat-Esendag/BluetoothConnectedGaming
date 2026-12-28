@@ -1,9 +1,13 @@
+import 'package:bluetooth_connected_gaming/games/pool/pool_art.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_tip_control.dart';
 import 'package:bluetooth_connected_gaming/shell/theme/nearplay_tokens.dart';
+import 'package:bluetooth_connected_gaming/shell/widgets/glass.dart';
 import 'package:flutter/material.dart';
 
-/// The overlay drawn on top of the Pool board: a turn indicator while the game
-/// is ongoing, or a winner card when it ends (#23).
+/// Everything drawn round the Pool table: both players and the balls they have
+/// left along the top, what just happened along the bottom, and a card over the
+/// table when the game ends (#23).
 ///
 /// Pure presentation — it takes the current [PoolGameState] and player names,
 /// so it can be tested without the Flame game loop or a transport.
@@ -11,17 +15,40 @@ class PoolHud extends StatelessWidget {
   const PoolHud({
     required this.state,
     required this.onRematch,
+    required this.onLeave,
     this.localSeat,
     this.hostName = 'Player 1',
     this.guestName = 'Player 2',
+    this.power,
+    this.hint,
+    this.art,
     super.key,
   });
+
+  static const double _barHeight = GlassButton.size;
+
+  /// The space the bars need, so that the table can keep clear of them.
+  static EdgeInsets insetsFor(EdgeInsets screen) => EdgeInsets.only(
+    top: screen.top + _barHeight + NearPlaySpacing.sm,
+    bottom:
+        _bottomMargin(screen) + PoolTipControl.diameter + NearPlaySpacing.sm,
+  );
+
+  /// Nothing sits in the middle of the bottom bar, so it may reach down beside
+  /// the home indicator.
+  static double _bottomMargin(EdgeInsets screen) =>
+      screen.bottom > NearPlaySpacing.xxl
+      ? NearPlaySpacing.margin
+      : screen.bottom + NearPlaySpacing.md;
 
   /// Whose turn it is, and whether anyone has won.
   final PoolGameState state;
 
   /// Start the next game.
   final VoidCallback onRematch;
+
+  /// Go back to the other games.
+  final VoidCallback onLeave;
 
   /// Which seat this device plays, or null in local pass-and-play where one
   /// device plays both.
@@ -33,51 +60,93 @@ class PoolHud extends StatelessWidget {
   /// Display name for the joiner (Player 2).
   final String guestName;
 
+  /// How hard the shot being lined up is, from 0 to 1, or null when none is.
+  final double? power;
+
+  /// Shown along the bottom when there is nothing more pressing to say.
+  final String? hint;
+
+  /// Draws the balls. Without it their places stay empty.
+  final PoolArt? art;
+
   String _name(PoolPlayer player) =>
       player == PoolPlayer.one ? hostName : guestName;
 
-  /// In a two-device match the turn line is about *you*, not about a seat
-  /// number — a player should not have to remember which one they are.
-  String get _turnLabel {
-    final seat = localSeat;
-    if (seat == null) return '${_name(state.currentPlayer)}’s turn';
-    return state.currentPlayer == seat
-        ? 'Your turn'
-        : 'Waiting for ${_name(state.currentPlayer)}';
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (state.isGameOver) {
-      return _WinnerCard(
-        title: _winnerTitle,
-        reason: _endReason,
-        onRematch: onRematch,
-      );
-    }
-    return SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: IgnorePointer(
-          child: Padding(
-            padding: const EdgeInsets.all(NearPlaySpacing.lg),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Chip(label: Text(_turnLabel)),
-                for (final line in <String?>[_foulLine, _groupLine])
-                  if (line != null)
-                    Text(
-                      line,
-                      style: NearPlayText.body,
-                      textAlign: TextAlign.center,
-                    ),
-              ],
-            ),
+    final screen = MediaQuery.paddingOf(context);
+    final power = this.power;
+    final message = power == null
+        ? _foulLine ?? hint
+        : '${(power * 100).round()}%';
+    return Stack(
+      children: <Widget>[
+        Positioned(
+          top: screen.top,
+          left: NearPlaySpacing.lg,
+          right: NearPlaySpacing.lg,
+          height: _barHeight,
+          child: Row(
+            children: <Widget>[
+              GlassButton(
+                icon: Icons.close,
+                label: 'Leave game',
+                onPressed: onLeave,
+              ),
+              const SizedBox(width: NearPlaySpacing.sm),
+              Expanded(child: _players()),
+            ],
           ),
+        ),
+        if (message != null && !state.isGameOver)
+          Positioned(
+            left: NearPlaySpacing.lg,
+            right:
+                NearPlaySpacing.lg +
+                PoolTipControl.diameter +
+                NearPlaySpacing.md,
+            bottom: _bottomMargin(screen),
+            child: IgnorePointer(child: _Message(message)),
+          ),
+        if (state.isGameOver)
+          _WinnerCard(
+            title: _winnerTitle,
+            reason: _endReason,
+            onRematch: onRematch,
+          ),
+      ],
+    );
+  }
+
+  Widget _players() {
+    return Glass(
+      borderRadius: BorderRadius.circular(_barHeight / 2),
+      child: Padding(
+        padding: const EdgeInsets.all(NearPlaySpacing.xs),
+        child: Row(
+          children: <Widget>[
+            for (final player in PoolPlayer.values)
+              Expanded(
+                child: _Seat(
+                  label: _seatLabel(player),
+                  description: _groupLine(player),
+                  isShooting:
+                      player == state.currentPlayer && !state.isGameOver,
+                  remaining: state.remainingFor(player),
+                  art: art,
+                ),
+              ),
+          ],
         ),
       ),
     );
+  }
+
+  /// In a two-device match the bar is about *you*, not about a seat number — a
+  /// player should not have to remember which one they are.
+  String _seatLabel(PoolPlayer player) {
+    if (player != localSeat) return _name(player);
+    return player == state.currentPlayer ? 'Your shot' : 'You';
   }
 
   /// Names [player] as the reader should see them.
@@ -100,12 +169,10 @@ class PoolHud extends StatelessWidget {
         : 'Foul: $what Drag the cue ball to move it.';
   }
 
-  /// Which balls the player to shoot is on, or this device's own player in a
-  /// two-device match.
-  String? get _groupLine {
-    final player = localSeat ?? state.currentPlayer;
+  /// Which balls [player] is on, in words.
+  String _groupLine(PoolPlayer player) {
     final remaining = state.remainingFor(player);
-    if (remaining == null) return null;
+    if (remaining == null) return '${_subject(player)}: any ball';
     if (remaining.first == PoolRulesEngine.eightBall) {
       return '${_subject(player)}: on the 8-ball';
     }
@@ -130,6 +197,141 @@ class PoolHud extends StatelessWidget {
   }
 }
 
+/// One player's half of the bar. The player to shoot has the white one.
+class _Seat extends StatelessWidget {
+  const _Seat({
+    required this.label,
+    required this.description,
+    required this.isShooting,
+    required this.remaining,
+    required this.art,
+  });
+
+  static const double _ballsHeight = 17;
+
+  final String label;
+  final String description;
+  final bool isShooting;
+  final List<int>? remaining;
+  final PoolArt? art;
+
+  @override
+  Widget build(BuildContext context) {
+    final remaining = this.remaining;
+    return Semantics(
+      container: true,
+      label: isShooting ? '$description, to shoot' : description,
+      excludeSemantics: true,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 240),
+        decoration: BoxDecoration(
+          color: isShooting ? NearPlayColors.canvas : const Color(0x00FFFFFF),
+          borderRadius: BorderRadius.circular(PoolHud._barHeight / 2),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                label,
+                style: NearPlayText.caption,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (remaining == null)
+                Text(
+                  'Any ball',
+                  style: NearPlayText.caption.copyWith(
+                    fontWeight: FontWeight.w400,
+                  ),
+                )
+              else
+                CustomPaint(
+                  size: const Size(double.infinity, _ballsHeight),
+                  painter: _BallsPainter(remaining, art),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BallsPainter extends CustomPainter {
+  const _BallsPainter(this.ids, this.art);
+
+  final List<int> ids;
+  final PoolArt? art;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Seven fit side by side, however many are left.
+    final diameter = (size.width / 7).clamp(0.0, size.height);
+    for (final (i, id) in ids.indexed) {
+      art?.paintBall(
+        canvas,
+        id,
+        Offset(diameter * (i + 0.5), size.height / 2),
+        diameter / 2 - 0.5,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BallsPainter oldDelegate) =>
+      oldDelegate.ids != ids || oldDelegate.art != art;
+}
+
+/// A line of text over the floor below the table.
+class _Message extends StatelessWidget {
+  const _Message(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    // As tall as the tip control beside it, and taller over the rail when the
+    // text needs it.
+    return Container(
+      constraints: const BoxConstraints(minHeight: PoolTipControl.diameter),
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        liveRegion: true,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: NearPlayColors.scrim,
+            borderRadius: BorderRadius.circular(PoolTipControl.diameter / 2),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: NearPlaySpacing.lg,
+              vertical: 6,
+            ),
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.15,
+              child: Text(
+                text,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: NearPlayText.detail.copyWith(
+                  color: NearPlayColors.onScrim,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _WinnerCard extends StatelessWidget {
   const _WinnerCard({
     required this.title,
@@ -144,25 +346,38 @@ class _WinnerCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(NearPlaySpacing.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(title, style: NearPlayText.display),
-              if (reason case final reason?)
-                Text(
-                  reason,
-                  style: NearPlayText.body,
-                  textAlign: TextAlign.center,
-                ),
-              const SizedBox(height: NearPlaySpacing.lg),
-              FilledButton(
-                onPressed: onRematch,
-                child: const Text('Rematch'),
+      child: Padding(
+        padding: const EdgeInsets.all(NearPlaySpacing.xxl),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: Glass(
+            color: NearPlayColors.sheet,
+            borderRadius: NearPlayRadius.sheetBorder,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(NearPlaySpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: NearPlayText.title,
+                    textAlign: TextAlign.center,
+                  ),
+                  if (reason case final reason?)
+                    Text(
+                      reason,
+                      style: NearPlayText.body,
+                      textAlign: TextAlign.center,
+                    ),
+                  const SizedBox(height: NearPlaySpacing.margin),
+                  FilledButton(
+                    onPressed: onRematch,
+                    child: const Text('Rematch'),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

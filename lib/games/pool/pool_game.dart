@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:bluetooth_connected_gaming/games/pool/pool_art.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_ball_motion.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_painter.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_request.dart';
@@ -83,6 +85,8 @@ class PoolGame extends FlameGame {
   /// avoids allocating a new snapshot every render frame.
   late PoolSnapshot _lastSnapshot = _sim.snapshot();
 
+  final PoolBallMotion _motion = PoolBallMotion();
+
   double _accumulator = 0;
   ShotCommand? _pendingShot;
   bool _settling = false;
@@ -123,8 +127,15 @@ class PoolGame extends FlameGame {
     if (!_striking) _aim = canShoot ? shot : null;
   }
 
+  /// The pictures to draw with. Until they have loaded only the floor shows.
+  PoolArt? art;
+
+  /// The edges of the screen that belong to controls rather than the table.
+  EdgeInsets insets = EdgeInsets.zero;
+
   /// How the table sits on this screen.
-  PoolViewport get viewport => PoolViewport(Size(size.x, size.y));
+  PoolViewport get viewport =>
+      PoolViewport(Size(size.x, size.y), insets: insets);
 
   /// The current authoritative snapshot, for the host to broadcast.
   PoolSnapshot get snapshot => _lastSnapshot;
@@ -295,7 +306,11 @@ class PoolGame extends FlameGame {
     super.update(dt);
     _advanceStrike(dt);
     // A client owns no simulation; its state arrives over the wire.
-    if (mode == PoolMode.client) return;
+    if (mode != PoolMode.client) _advanceSimulation(dt);
+    _motion.advance(_shownSnapshot, dt, smooth: mode == PoolMode.client);
+  }
+
+  void _advanceSimulation(double dt) {
     _advanceResync(dt);
     _accumulator += dt;
     const maxAccumulator = PoolSimulation.fixedDt * _maxCatchUpSteps;
@@ -373,19 +388,31 @@ class PoolGame extends FlameGame {
       if (ball.pocketed) ball.id,
   };
 
+  /// The table as the player should see it, with any carried cue ball in hand.
+  PoolSnapshot get _shownSnapshot => switch (_placing) {
+    (final x, final y) => _lastSnapshot.withCueAt(x, y),
+    null => _lastSnapshot,
+  };
+
+  @override
+  Color backgroundColor() => PoolArt.floor;
+
   @override
   void render(Canvas canvas) {
     super.render(canvas);
-    final placing = _placing;
-    PoolPainter(canvas, viewport)
+    final art = this.art;
+    if (art == null) return;
+    final painter = PoolPainter(canvas, viewport, art)
       ..paintTable()
-      ..paintBalls(
-        placing == null
-            ? _lastSnapshot
-            : _lastSnapshot.withCueAt(placing.$1, placing.$2),
-      )
-      ..paintAim(_lastSnapshot, _aim, strikeProgress: _strikeProgressShown);
+      ..paintBalls(_motion.balls);
+    if (canPlaceCue && _aim == null) {
+      final cue = _shownSnapshot.balls.first;
+      painter.paintPickUpRing(Offset(cue.x, cue.y));
+    }
+    painter.paintAim(
+      _lastSnapshot,
+      _aim,
+      strikeProgress: _striking ? _strikeProgress : 0,
+    );
   }
-
-  double get _strikeProgressShown => _striking ? _strikeProgress : 0;
 }

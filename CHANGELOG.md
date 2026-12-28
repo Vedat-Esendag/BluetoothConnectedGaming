@@ -7,6 +7,13 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Pool looks real (ADR-0014): a rendered table with cloth, walnut rails and deep
+  pockets, polished balls whose numbers and stripes roll as they move, balls
+  that drop into the pockets, and a cue with its own shadow.
+- Pool shows both players' remaining balls, the power of the shot being lined
+  up, a hint for the first shot, a ring round a cue ball that may be moved, and
+  a Leave button that asks before ending a live match.
+- The balls glide on the guest's phone instead of stepping 20 times a second.
 - Realistic Pool physics (ADR-0013): balls and table to the scale of a 7-foot
   bar table, balls that skid before they roll, follow, draw and side spin,
   cushions with their own bounce, and a break that opens the rack.
@@ -51,6 +58,11 @@ All notable changes to this project are documented here. Format follows
   real-device smoke-test runbook (#26) that covers what CI cannot.
 
 ### Changed
+- **New look throughout** (ADR-0014): the shell follows the iPhone's own style,
+  replacing the dark "felt and brass" theme. Each game now supplies a tagline
+  and artwork through its `MiniGameDescriptor`.
+- iPhones are held to portrait, and swiping from the left edge no longer leaves
+  Pool while aiming.
 - **Bluetooth backend swapped** from `flutter_blue_plus` to
   `bluetooth_low_energy` (ADR-0009). The old package implements the central
   role only — it cannot advertise or run a GATT server — so the entire
@@ -68,6 +80,8 @@ All notable changes to this project are documented here. Format follows
   test coverage was carried over and extended.
 
 ### Fixed
+- The Coin Flip guest could only call the first flip: their buttons never came
+  back for a second round.
 - Pool rules: potting the 8-ball on any foul loses, potting it on the break
   spots it instead of ending the game, groups are no longer decided by the
   break, a cushion hit before the first ball no longer makes a shot legal, and

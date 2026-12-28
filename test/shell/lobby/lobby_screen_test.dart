@@ -25,6 +25,15 @@ class _TestGame implements MiniGameDescriptor {
   String get title => 'Test Game';
 
   @override
+  String get tagline => 'For tests';
+
+  @override
+  String get artwork => 'assets/pool/rack.webp';
+
+  @override
+  String? get backdrop => null;
+
+  @override
   bool get supportsMultiplayer => true;
 
   @override

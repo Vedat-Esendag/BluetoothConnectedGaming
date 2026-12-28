@@ -1,9 +1,15 @@
+import 'dart:ui' as ui;
+
+import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
+import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game_widget.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_tip_control.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../support/loopback_peer_connection.dart';
 
 void main() {
   testWidgets('builds standalone (no external Scaffold) like the real route', (
@@ -73,5 +79,94 @@ void main() {
     await tester.dragFrom(center, const Offset(0, 300));
     expect(tip.dy, closeTo(-1, 1e-9), reason: 'low on the ball is draw');
     expect(tip.distance, lessThanOrEqualTo(1 + 1e-9));
+  });
+
+  testWidgets('draws the cue ball on the cloth from the real pictures', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: PoolGameWidget()));
+    final game = tester
+        .widget<GameWidget<PoolGame>>(find.byType(GameWidget<PoolGame>))
+        .game!;
+    // Pictures decode outside the test's own clock.
+    for (var i = 0; i < 100 && game.art == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(game.art, isNotNull);
+
+    final recorder = ui.PictureRecorder();
+    game.render(Canvas(recorder));
+    final picture = recorder.endRecording();
+    final size = game.size;
+    final pixels = await tester.runAsync(() async {
+      final image = await picture.toImage(size.x.round(), size.y.round());
+      return image.toByteData();
+    });
+    Color at(double x, double y) {
+      final point = game.viewport.toScreen(x, y);
+      final start = (point.dy.round() * size.x.round() + point.dx.round()) * 4;
+      return Color.fromARGB(
+        255,
+        pixels!.getUint8(start),
+        pixels.getUint8(start + 1),
+        pixels.getUint8(start + 2),
+      );
+    }
+
+    final cue = game.snapshot.balls.first;
+    expect(at(cue.x, cue.y).computeLuminance(), greaterThan(0.5));
+    final cloth = HSVColor.fromColor(at(0, 0));
+    expect(cloth.hue, inInclusiveRange(180, 230), reason: 'blue cloth');
+  });
+
+  testWidgets('leaving a live match asks first', (tester) async {
+    final (connection, _) = LoopbackPeerConnection.pair();
+    final transport = PeerConnectionTransport(
+      connection: connection,
+      localPeerId: 'host-1',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PoolGameWidget(
+                  session: GameSession(
+                    transport: transport,
+                    role: PeerRole.host,
+                    localPlayerId: 'host-1',
+                    remotePlayerName: 'Sam',
+                  ),
+                ),
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await tester.tap(find.text('open'));
+    await settle();
+    await tester.tap(find.byTooltip('Leave game'));
+    await settle();
+    await tester.tap(find.text('Keep Playing'));
+    await settle();
+    expect(find.byType(PoolGameWidget), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Leave game'));
+    await settle();
+    expect(find.text('It ends for Sam too.'), findsOneWidget);
+    await tester.tap(find.text('Leave'));
+    await settle();
+    expect(find.byType(PoolGameWidget), findsNothing);
   });
 }

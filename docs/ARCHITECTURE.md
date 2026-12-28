@@ -30,10 +30,14 @@ lib/
   games/
     <id>/                  one self-contained module per game
   shell/
+    game_list_screen.dart  the home screen, built from the registry
     theme/                 design tokens + ThemeData
     lobby/                 host-or-join, ending in a live GameSession
-    widgets/               shared shell widgets (connection overlay, BT banner)
-  main.dart                registers games, renders the game list
+    widgets/               shared shell widgets (glass, connection overlay, BT banner)
+  main.dart                registers games
+assets/<id>/               a game's rendered pictures (ADR-0014)
+shaders/                   the lighting of Pool's balls
+tool/art/                  Blender scripts that render the pictures
 test/
   support/                 test doubles, incl. LoopbackPeerConnection
 ```
@@ -42,7 +46,8 @@ Dependency rule: `games/*` may import `core/` (and `shell/theme` +
 game.
 
 ## Mini-game contract
-A game is one `MiniGameDescriptor` exposing `id`, `title`, multiplayer
+A game is one `MiniGameDescriptor` exposing `id`, `title`, `tagline`, `artwork`, an
+optional `backdrop`, multiplayer
 capability, player counts, and a `build(context, {session})` returning the
 playable widget. The shell lists descriptors from the registry and routes to
 `build()`. It never knows what's inside a game.

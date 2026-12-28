@@ -19,6 +19,15 @@ class CoinFlipDescriptor implements MiniGameDescriptor {
   String get title => 'Coin Flip';
 
   @override
+  String get tagline => 'Call it before it lands';
+
+  @override
+  String get artwork => 'assets/coinflip/coins.webp';
+
+  @override
+  String? get backdrop => null;
+
+  @override
   bool get supportsMultiplayer => true;
 
   @override

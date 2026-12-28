@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:bluetooth_connected_gaming/core/peer_message.dart';
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
@@ -32,6 +33,10 @@ class _CoinFlipScreenState extends State<CoinFlipScreen> {
   static const String _flipsKey = 'n';
 
   CoinFlipRound _round = const CoinFlipRound();
+
+  /// The last round whose coin has come down. The score waits for it, so as not
+  /// to give the result away.
+  CoinFlipRound _landed = const CoinFlipRound();
   CoinFace? _pendingCall;
   StreamSubscription<PeerMessage>? _sub;
 
@@ -58,7 +63,10 @@ class _CoinFlipScreenState extends State<CoinFlipScreen> {
     if (message.type != MessageType.state.wire) return;
     final round = _roundFrom(message.payload);
     if (round == null) return;
-    setState(() => _round = round);
+    setState(() {
+      _round = round;
+      _pendingCall = null;
+    });
   }
 
   /// The guest's call is the peer's data, so an unrecognised value becomes "no
@@ -128,7 +136,7 @@ class _CoinFlipScreenState extends State<CoinFlipScreen> {
             child: Column(
               children: [
                 _Scoreboard(
-                  round: _round,
+                  round: _landed,
                   hostName: _isHost
                       ? session.localPlayerName
                       : session.remotePlayerName,
@@ -136,9 +144,16 @@ class _CoinFlipScreenState extends State<CoinFlipScreen> {
                       ? session.remotePlayerName
                       : session.localPlayerName,
                 ),
-                const Spacer(),
-                _CoinFace(round: _round),
-                const Spacer(),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _CoinFace(
+                      round: _round,
+                      hasLanded: _landed == _round,
+                      onLanded: () => setState(() => _landed = _round),
+                    ),
+                  ),
+                ),
                 if (_isHost) ..._hostControls() else ..._guestControls(),
               ],
             ),
@@ -159,9 +174,12 @@ class _CoinFlipScreenState extends State<CoinFlipScreen> {
         textAlign: TextAlign.center,
       ),
       const SizedBox(height: NearPlaySpacing.lg),
-      FilledButton(
-        onPressed: call == null ? null : _flip,
-        child: const Text('Flip the coin'),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          onPressed: call == null ? null : _flip,
+          child: const Text('Flip the coin'),
+        ),
       ),
     ];
   }
@@ -178,13 +196,13 @@ class _CoinFlipScreenState extends State<CoinFlipScreen> {
       ];
     }
     return <Widget>[
-      const Text('Call it', style: NearPlayText.title),
+      const Text('Call it', style: NearPlayText.subtitle),
       const SizedBox(height: NearPlaySpacing.lg),
       Row(
         children: <Widget>[
           for (final face in CoinFace.values) ...<Widget>[
             Expanded(
-              child: OutlinedButton(
+              child: TextButton(
                 onPressed: () => _call(face),
                 child: Text(face.label),
               ),
@@ -214,9 +232,13 @@ class _Scoreboard extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: <Widget>[
-        _Score(name: hostName, score: round.hostScore),
-        Text('${round.flips} flips', style: NearPlayText.caption),
-        _Score(name: guestName, score: round.guestScore),
+        Expanded(
+          child: _Score(name: hostName, score: round.hostScore),
+        ),
+        Text('${round.flips} flips', style: NearPlayText.detail),
+        Expanded(
+          child: _Score(name: guestName, score: round.guestScore),
+        ),
       ],
     );
   }
@@ -233,48 +255,96 @@ class _Score extends StatelessWidget {
     return Column(
       children: <Widget>[
         Text('$score', style: NearPlayText.display),
-        Text(name, style: NearPlayText.caption),
+        Text(
+          name,
+          style: NearPlayText.detail,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ],
     );
   }
 }
 
 class _CoinFace extends StatelessWidget {
-  const _CoinFace({required this.round});
+  const _CoinFace({
+    required this.round,
+    required this.hasLanded,
+    required this.onLanded,
+  });
 
   final CoinFlipRound round;
+  final bool hasLanded;
+  final VoidCallback onLanded;
 
   @override
   Widget build(BuildContext context) {
     final face = round.face;
     return Column(
       children: <Widget>[
-        Container(
-          width: 140,
-          height: 140,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: NearPlayColors.brass,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            face == null ? '?' : face.label[0],
-            style: NearPlayText.display.copyWith(
-              color: NearPlayColors.onBrass,
-              fontSize: 64,
-            ),
-          ),
+        _Coin(
+          face: face ?? CoinFace.heads,
+          flips: round.flips,
+          onLanded: onLanded,
         ),
         const SizedBox(height: NearPlaySpacing.lg),
         Text(
           switch (round.guestWasRight) {
+            _ when !hasLanded => '',
             null => face == null ? 'No flips yet' : face.label,
-            true => '${face!.label} — called it',
-            false => '${face!.label} — wrong call',
+            true => '${face!.label}. Good call!',
+            false => '${face!.label}. Wrong call.',
           },
           style: NearPlayText.subtitle,
         ),
       ],
+    );
+  }
+}
+
+/// The coin, spinning through the air whenever [flips] goes up.
+class _Coin extends StatelessWidget {
+  const _Coin({
+    required this.face,
+    required this.flips,
+    required this.onLanded,
+  });
+
+  static const double _diameter = 200;
+
+  /// Whole turns in one flip.
+  static const int _turns = 4;
+
+  final CoinFace face;
+  final int flips;
+  final VoidCallback onLanded;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      key: ValueKey<int>(flips),
+      tween: Tween<double>(begin: flips == 0 ? 1 : 0, end: 1),
+      duration: const Duration(milliseconds: 900),
+      onEnd: onLanded,
+      builder: (context, t, _) {
+        final angle = (1 - t) * _turns * 2 * pi;
+        final shown = cos(angle) >= 0 ? face : CoinFace.values[1 - face.index];
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.001)
+            ..translateByDouble(0, -120 * sin(t * pi), 0, 1)
+            // Past the edge the far side shows, turned the right way up.
+            ..rotateX(cos(angle) >= 0 ? angle : angle + pi),
+          child: Image.asset(
+            'assets/coinflip/${shown.name}.webp',
+            width: _diameter,
+            height: _diameter,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+          ),
+        );
+      },
     );
   }
 }

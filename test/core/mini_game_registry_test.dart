@@ -16,6 +16,15 @@ class _FakeGame implements MiniGameDescriptor {
   final String title;
 
   @override
+  String get tagline => '';
+
+  @override
+  String get artwork => '';
+
+  @override
+  String? get backdrop => null;
+
+  @override
   bool get supportsMultiplayer => true;
 
   @override
