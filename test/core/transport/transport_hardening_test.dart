@@ -36,7 +36,7 @@ void main() {
       // session would be torn down as a framing violation.
       await Future.wait<void>(<Future<void>>[
         for (var i = 0; i < 6; i++)
-          host.send(MessageType.state, <String, Object?>{
+          host.send(MessageType.input, <String, Object?>{
             'n': i,
             'padding': 'x' * 200,
           }),

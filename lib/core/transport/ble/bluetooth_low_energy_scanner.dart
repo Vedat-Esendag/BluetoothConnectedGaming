@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:bluetooth_connected_gaming/core/display_name.dart';
-import 'package:bluetooth_connected_gaming/core/transport/ble/ble_readiness_mapping.dart';
+import 'package:bluetooth_connected_gaming/core/transport/ble/ble_platform_gaps.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_scanner.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/gatt_contract.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
@@ -12,13 +12,14 @@ import 'package:flutter/foundation.dart';
 /// layer (ADR-0009), and one of only two files in the app that import the BLE
 /// package.
 ///
-/// **Not unit-tested**: it talks to hardware. The scan/connect *logic* it
-/// serves lives in `LobbyController`, which is fully tested against a mock; what
-/// is left here is platform-call sequencing, validated on real devices per the
-/// #26 smoke-test runbook.
+/// Tested against the plugin's own Dart classes with the native side mocked;
+/// real radio behaviour is validated per the #26 smoke-test runbook.
 class BluetoothLowEnergyScanner implements BleScanner {
   BluetoothLowEnergyScanner({ble.CentralManager? manager})
     : _manager = manager ?? ble.CentralManager();
+
+  /// The largest ATT MTU Android accepts.
+  static const int _largestMtu = 517;
 
   final ble.CentralManager _manager;
 
@@ -30,23 +31,19 @@ class BluetoothLowEnergyScanner implements BleScanner {
     GattContract.inputCharacteristicUuid,
   );
 
+  /// Peripherals from the latest scan, by [DiscoveredHost.id].
+  ///
+  /// The plugin's own object has to be kept: a peripheral cannot be looked up
+  /// again from its UUID (Android wants a MAC address, iOS has no lookup).
+  final Map<String, ble.Peripheral> _discovered = <String, ble.Peripheral>{};
+
   @override
-  Future<BleReadiness> ensureReady() async {
-    if (_manager.state == ble.BluetoothLowEnergyState.unsupported) {
-      return BleReadiness.unsupported;
-    }
-    if (_manager.state == ble.BluetoothLowEnergyState.unauthorized) {
-      // Android requires an explicit runtime request; on iOS this is a no-op
-      // once the usage description has been shown.
-      await _manager.authorize();
-    }
-    return readinessFrom(_manager.state);
-  }
+  Future<BleReadiness> ensureReady() => ensureBleReady(_manager);
 
   @override
   Stream<DiscoveredHost> scan({required Duration timeout}) {
     final controller = StreamController<DiscoveredHost>();
-    final seen = <String>{};
+    _discovered.clear();
     StreamSubscription<ble.DiscoveredEventArgs>? discoveredSub;
     Timer? deadline;
 
@@ -64,7 +61,8 @@ class BluetoothLowEnergyScanner implements BleScanner {
       discoveredSub = _manager.discovered.listen(
         (event) {
           final id = event.peripheral.uuid.toString();
-          if (!seen.add(id)) return;
+          if (_discovered.containsKey(id)) return;
+          _discovered[id] = event.peripheral;
           if (controller.isClosed) return;
           controller.add(
             DiscoveredHost(
@@ -117,15 +115,22 @@ class BluetoothLowEnergyScanner implements BleScanner {
 
   @override
   Future<PeerConnection> connect(String deviceId) async {
-    final ble.Peripheral peripheral;
+    final peripheral = _discovered[deviceId];
+    if (peripheral == null) {
+      throw const BleException(
+        JoinFailureReason.connectionRefused,
+        'not in the latest scan',
+      );
+    }
     try {
-      peripheral = await _manager.getPeripheral(deviceId);
       await _manager.connect(peripheral);
     } on Object catch (error) {
       throw BleException(JoinFailureReason.connectionRefused, '$error');
     }
 
+    _CentralPeerConnection? connection;
     try {
+      await _requestLargeMtu(peripheral);
       final services = await _manager.discoverGATT(peripheral);
       final service = services.where((s) => s.uuid == _serviceUuid).firstOrNull;
       final stateCharacteristic = service?.characteristics
@@ -141,30 +146,40 @@ class BluetoothLowEnergyScanner implements BleScanner {
         );
       }
 
-      // Subscribe before returning, so the caller's connection is live the
-      // moment it is handed over and no early host frame is lost.
-      await _manager.setCharacteristicNotifyState(
-        peripheral,
-        stateCharacteristic,
-        state: true,
-      );
-
-      return _CentralPeerConnection(
+      // Listen before subscribing, and subscribe before returning, so no
+      // early host frame is lost.
+      connection = _CentralPeerConnection(
         manager: _manager,
         peripheral: peripheral,
         stateCharacteristic: stateCharacteristic,
         inputCharacteristic: inputCharacteristic,
       );
+      await _manager.setCharacteristicNotifyState(
+        peripheral,
+        stateCharacteristic,
+        state: true,
+      );
+      return connection;
     } on BleException {
       await _disconnectQuietly(peripheral);
       rethrow;
     } on Object catch (error) {
       // A GATT error after connect must not leave the device connected.
-      await _disconnectQuietly(peripheral);
+      await (connection?.close() ?? _disconnectQuietly(peripheral));
       throw BleException(
         JoinFailureReason.characteristicDiscoveryFailed,
         '$error',
       );
+    }
+  }
+
+  /// Android stays at 20-byte packets until asked for more; iOS negotiates by
+  /// itself and has no such call. Failure only costs speed.
+  Future<void> _requestLargeMtu(ble.Peripheral peripheral) async {
+    try {
+      await _manager.requestMTU(peripheral, mtu: _largestMtu);
+    } on Object catch (error) {
+      debugPrint('BluetoothLowEnergyScanner: MTU request skipped — $error');
     }
   }
 
@@ -201,7 +216,7 @@ class _CentralPeerConnection implements PeerConnection {
     _notifiedSub = _manager.characteristicNotified.listen((event) {
       if (event.peripheral.uuid != _peripheral.uuid) return;
       if (event.characteristic.uuid != stateCharacteristic.uuid) return;
-      if (!_incoming.isClosed) _incoming.add(event.value);
+      _incoming.add(event.value);
     });
 
     _connectionSub = _manager.connectionStateChanged.listen((event) {
@@ -213,7 +228,7 @@ class _CentralPeerConnection implements PeerConnection {
       );
     });
 
-    _mtuSub = _manager.mtuChanged.listen((event) {
+    _mtuSub = eventsIfSupported(() => _manager.mtuChanged).listen((event) {
       if (event.peripheral.uuid != _peripheral.uuid) return;
       // The MTU includes ATT overhead; the usable write payload is smaller.
       _maxChunkBytes = (event.mtu - _attWriteOverhead).clamp(
@@ -239,8 +254,7 @@ class _CentralPeerConnection implements PeerConnection {
   /// Joiner -> host writes.
   final ble.GATTCharacteristic inputCharacteristic;
 
-  final StreamController<Uint8List> _incoming =
-      StreamController<Uint8List>.broadcast();
+  final InboundByteBuffer _incoming = InboundByteBuffer();
   final StreamController<PeerConnectionState> _stateChanges =
       StreamController<PeerConnectionState>.broadcast();
 
@@ -293,7 +307,7 @@ class _CentralPeerConnection implements PeerConnection {
       debugPrint('_CentralPeerConnection: disconnect failed — $error');
     }
     _setState(PeerConnectionState.disconnected);
-    if (!_incoming.isClosed) await _incoming.close();
+    _incoming.close();
     if (!_stateChanges.isClosed) await _stateChanges.close();
   }
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_host.dart';
-import 'package:bluetooth_connected_gaming/core/transport/ble/ble_readiness_mapping.dart';
+import 'package:bluetooth_connected_gaming/core/transport/ble/ble_platform_gaps.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/ble_scanner.dart';
 import 'package:bluetooth_connected_gaming/core/transport/ble/gatt_contract.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
@@ -17,7 +17,8 @@ import 'package:flutter/foundation.dart';
 /// readiness signal: until the joiner enables notifications the host has no way
 /// to push a frame, so emitting earlier would hand out a half-open channel.
 ///
-/// **Not unit-tested**: it talks to hardware. Validated per the #26 runbook.
+/// Tested against the plugin's own Dart classes with the native side mocked;
+/// real radio behaviour is validated per the #26 runbook.
 class BluetoothLowEnergyHost implements BleHost {
   BluetoothLowEnergyHost({ble.PeripheralManager? manager})
     : _manager = manager ?? ble.PeripheralManager();
@@ -67,19 +68,14 @@ class BluetoothLowEnergyHost implements BleHost {
 
   bool _advertising = false;
 
+  /// Whether a new joiner may still take the seat.
+  bool _accepting = false;
+
   @override
   Stream<PeerConnection> get connections => _connections.stream;
 
   @override
-  Future<BleReadiness> ensureReady() async {
-    if (_manager.state == ble.BluetoothLowEnergyState.unsupported) {
-      return BleReadiness.unsupported;
-    }
-    if (_manager.state == ble.BluetoothLowEnergyState.unauthorized) {
-      await _manager.authorize();
-    }
-    return readinessFrom(_manager.state);
-  }
+  Future<BleReadiness> ensureReady() => ensureBleReady(_manager);
 
   @override
   Future<void> startAdvertising(String displayName) async {
@@ -111,6 +107,7 @@ class BluetoothLowEnergyHost implements BleHost {
         ),
       );
       _advertising = true;
+      _accepting = true;
     } on Object catch (error) {
       throw BleHostException(HostFailureReason.advertisingFailed, '$error');
     }
@@ -118,6 +115,7 @@ class BluetoothLowEnergyHost implements BleHost {
 
   @override
   Future<void> stopAdvertising() async {
+    _accepting = false;
     if (!_advertising) return;
     _advertising = false;
     try {
@@ -129,15 +127,9 @@ class BluetoothLowEnergyHost implements BleHost {
 
   @override
   Future<void> stopAccepting() async {
+    // The service must stay: the accepted joiner's frames travel over it.
+    // Newcomers are refused in [_onJoinerReady] instead.
     await stopAdvertising();
-    // Removing the service is what actually stops the GATT server serving a
-    // central that already knows this device's address; stopping the
-    // advertisement alone does not.
-    try {
-      await _manager.removeAllServices();
-    } on Object catch (error) {
-      debugPrint('BluetoothLowEnergyHost: removeAllServices failed — $error');
-    }
   }
 
   @override
@@ -202,13 +194,18 @@ class BluetoothLowEnergyHost implements BleHost {
       unawaited(_respond(event.request));
     });
 
-    _connectionSub ??= _manager.connectionStateChanged.listen((event) {
-      if (event.state == ble.ConnectionState.disconnected) {
-        unawaited(_dropCentral(event.central.uuid.toString()));
-      }
-    });
+    // iOS has no host-side connection event; a joiner that leaves shows up as
+    // an unsubscribe, handled above.
+    _connectionSub ??=
+        eventsIfSupported(
+          () => _manager.connectionStateChanged,
+        ).listen((event) {
+          if (event.state == ble.ConnectionState.disconnected) {
+            unawaited(_dropCentral(event.central.uuid.toString()));
+          }
+        });
 
-    _mtuSub ??= _manager.mtuChanged.listen((event) {
+    _mtuSub ??= eventsIfSupported(() => _manager.mtuChanged).listen((event) {
       if (event.central.uuid.toString() != _joinerId) return;
       _joiner?.updateMtu(event.mtu);
     });
@@ -216,10 +213,10 @@ class BluetoothLowEnergyHost implements BleHost {
 
   void _onJoinerReady(ble.Central central, String id) {
     if (id == _joinerId) return;
-    if (_joiner != null) {
-      // Already playing someone. Stopping advertising does not stop the GATT
-      // server accepting a central that saw an earlier advertisement, so the
-      // refusal has to be enforced here.
+    if (_joiner != null || !_accepting) {
+      // Already playing someone, or no longer hosting. Stopping advertising
+      // does not stop the GATT server accepting a central that saw an earlier
+      // advertisement, so the refusal has to be enforced here.
       unawaited(_disconnectCentral(central));
       return;
     }
@@ -301,8 +298,7 @@ class _HostPeerConnection implements PeerConnection {
   /// Host -> joiner notifications.
   final ble.GATTCharacteristic stateCharacteristic;
 
-  final StreamController<Uint8List> _incoming =
-      StreamController<Uint8List>.broadcast();
+  final InboundByteBuffer _incoming = InboundByteBuffer();
   final StreamController<PeerConnectionState> _stateChanges =
       StreamController<PeerConnectionState>.broadcast();
 
@@ -337,9 +333,7 @@ class _HostPeerConnection implements PeerConnection {
   }
 
   /// Push bytes the joiner wrote onto the inbound stream.
-  void deliver(Uint8List bytes) {
-    if (!_incoming.isClosed) _incoming.add(bytes);
-  }
+  void deliver(Uint8List bytes) => _incoming.add(bytes);
 
   /// Re-clamp the chunk size after an MTU renegotiation.
   void updateMtu(int mtu) {
@@ -373,7 +367,7 @@ class _HostPeerConnection implements PeerConnection {
         _stateChanges.add(PeerConnectionState.disconnected);
       }
     }
-    if (!_incoming.isClosed) await _incoming.close();
+    _incoming.close();
     if (!_stateChanges.isClosed) await _stateChanges.close();
   }
 }

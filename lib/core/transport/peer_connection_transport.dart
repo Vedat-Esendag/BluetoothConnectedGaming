@@ -32,6 +32,9 @@ import 'package:flutter/foundation.dart';
 /// stream with every other frame's, so two overlapping `send` calls interleaving
 /// their chunks would corrupt the stream and — per gate 1 — kill the session.
 /// Each send therefore queues behind the last.
+///
+/// A `state` frame is a whole snapshot, so a newer one **replaces** one still
+/// waiting its turn: on a slow link the peer gets fewer frames, never old ones.
 class PeerConnectionTransport implements PeerTransport {
   /// Wrap an already-connected [connection]. [localPeerId] must satisfy
   /// [PeerMessage]'s id pattern — it is stamped onto every outbound frame.
@@ -62,6 +65,9 @@ class PeerConnectionTransport implements PeerTransport {
   /// Tail of the outbound write chain; every send appends to it.
   Future<void> _writes = Future<void>.value();
 
+  /// The `state` frame at the tail of the queue, if it has not started writing.
+  _QueuedState? _waitingState;
+
   int _outboundSeq = 0;
   String? _peerId;
   int _lastAcceptedSeq = -1;
@@ -90,27 +96,50 @@ class PeerConnectionTransport implements PeerTransport {
     if (_closed || _connection.state != PeerConnectionState.connected) {
       throw const PeerConnectionClosed('cannot send on a closed transport');
     }
-    final message = PeerMessage(
-      type: type.wire,
-      senderId: _localPeerId,
-      seq: _outboundSeq++,
-      payload: payload,
-    );
-    // Chain onto the previous write so this frame's chunks stay contiguous.
+    if (type != MessageType.state) {
+      // Later state must not overtake this message.
+      _waitingState = null;
+      return _enqueue(() => _writeFrame(type, payload));
+    }
+
+    final waiting = _waitingState;
+    if (waiting != null) {
+      waiting.payload = payload;
+      return waiting.written;
+    }
+    final queued = _QueuedState(payload);
+    _waitingState = queued;
+    return queued.written = _enqueue(() {
+      if (identical(_waitingState, queued)) _waitingState = null;
+      return _writeFrame(type, queued.payload);
+    });
+  }
+
+  /// Chain onto the previous write so each frame's chunks stay contiguous.
+  Future<void> _enqueue(Future<void> Function() write) {
     // `_writes` must never carry an error forward, or one failed send would
     // poison every later one.
-    final queued = _writes.then((_) => _writeFrame(message));
+    final queued = _writes.then((_) => write());
     _writes = queued.catchError((Object _) {});
     return queued;
   }
 
-  Future<void> _writeFrame(PeerMessage message) async {
+  Future<void> _writeFrame(
+    MessageType type,
+    Map<String, Object?> payload,
+  ) async {
     if (_closed || _connection.state != PeerConnectionState.connected) {
       throw const PeerConnectionClosed(
         'link dropped before the frame was '
         'written',
       );
     }
+    final message = PeerMessage(
+      type: type.wire,
+      senderId: _localPeerId,
+      seq: _outboundSeq++,
+      payload: payload,
+    );
     final chunks = chunkFrame(
       message.toWire(),
       maxChunkBytes: _connection.maxChunkBytes,
@@ -225,4 +254,12 @@ class PeerConnectionTransport implements PeerTransport {
     if (!_incoming.isClosed) _incoming.addError(error);
     unawaited(disconnect());
   }
+}
+
+/// A `state` payload waiting to be written, replaceable until it is.
+class _QueuedState {
+  _QueuedState(this.payload);
+
+  Map<String, Object?> payload;
+  late final Future<void> written;
 }
