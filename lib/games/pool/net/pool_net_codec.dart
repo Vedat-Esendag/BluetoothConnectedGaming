@@ -53,6 +53,9 @@ abstract final class PoolWireKeys {
   /// absent if there were none.
   static const String hits = 'e';
 
+  /// The number of a request, and of the latest one a state frame answers.
+  static const String request = 'r';
+
   /// Which [PoolRequest] an `input` payload is.
   static const String kind = 'k';
 
@@ -90,6 +93,7 @@ const String _rematchKind = 'rematch';
 /// than any match lasts: beyond these a peer is making numbers up.
 const int _mostGamesWon = 9999;
 const int _latestClock = 1 << 40;
+const int _lastRequest = 1 << 31;
 
 /// Encode the host's authoritative state for broadcast (ADR-0003).
 Map<String, Object?> encodePoolFrame(PoolFrame frame) {
@@ -114,6 +118,7 @@ Map<String, Object?> encodePoolFrame(PoolFrame frame) {
     PoolWireKeys.gamesWon: <int>[
       for (final player in PoolPlayer.values) gameState.gamesWonBy(player),
     ],
+    PoolWireKeys.request: frame.answered,
     PoolWireKeys.clock: (frame.clock * 1000).round(),
     if (cue != null)
       PoolWireKeys.cue: <Object>[
@@ -179,7 +184,9 @@ PoolFrame? decodePoolFrame(Map<String, Object?> payload) {
       ? _twoCounts(payload[PoolWireKeys.hits], 100)
       : const <int>[0, 0];
   final clock = payload[PoolWireKeys.clock];
-  if (gamesWon == null ||
+  final answered = decodeRequestNumber(payload);
+  if (answered == null ||
+      gamesWon == null ||
       hits == null ||
       clock is! int ||
       clock < 0 ||
@@ -200,6 +207,10 @@ PoolFrame? decodePoolFrame(Map<String, Object?> payload) {
     return null;
   }
 
+  // The host only has a cue on its own turn, with the table at rest.
+  final mayHaveCue = turn == PoolPlayer.one && !moving && winner == null;
+  if (cue != null && !mayHaveCue) return null;
+
   final balls = <BallSnapshot>[];
   for (var id = 0; id < poolBallCount; id++) {
     final pocketed = pocketedMask & (1 << id) != 0;
@@ -214,6 +225,7 @@ PoolFrame? decodePoolFrame(Map<String, Object?> payload) {
 
   return PoolFrame(
     clock: clock / 1000,
+    answered: answered,
     snapshot: PoolSnapshot(balls: balls),
     gameState: PoolGameState(
       currentPlayer: turn,
@@ -242,6 +254,13 @@ PoolFrame? decodePoolFrame(Map<String, Object?> payload) {
   );
 }
 
+/// The number of the request that a payload makes or answers, or null if it has
+/// no usable one.
+int? decodeRequestNumber(Map<String, Object?> payload) {
+  final number = payload[PoolWireKeys.request];
+  return number is int && number >= 0 && number <= _lastRequest ? number : null;
+}
+
 /// Two whole numbers from 0 to [most], or null if [value] is anything else.
 List<int>? _twoCounts(Object? value, int most) {
   if (value is! List || value.length != 2) return null;
@@ -259,21 +278,26 @@ PoolCue? _decodeCue(Object? value) {
   return PoolCue(shot, released: released);
 }
 
-/// Encode a request for the client to send to the host.
-Map<String, Object?> encodePoolRequest(PoolRequest request) =>
-    switch (request) {
-      ShotRequest(:final shot) => _encodeShot(_shotKind, shot),
-      AimRequest(:final shot) => _encodeShot(_aimKind, shot),
-      SyncRequest() => const <String, Object?>{PoolWireKeys.kind: _syncKind},
-      PlaceCueRequest(:final x, :final y) => <String, Object?>{
-        PoolWireKeys.kind: _placeKind,
-        PoolWireKeys.x: _round(x),
-        PoolWireKeys.y: _round(y),
-      },
-      RematchRequest() => const <String, Object?>{
-        PoolWireKeys.kind: _rematchKind,
-      },
+/// Encode a request, numbered [number], for the client to send to the host.
+Map<String, Object?> encodePoolRequest(PoolRequest request, int number) =>
+    <String, Object?>{
+      PoolWireKeys.request: number,
+      ..._encodeRequest(request),
     };
+
+Map<String, Object?> _encodeRequest(PoolRequest request) => switch (request) {
+  ShotRequest(:final shot) => _encodeShot(_shotKind, shot),
+  AimRequest(:final shot) => _encodeShot(_aimKind, shot),
+  SyncRequest() => const <String, Object?>{PoolWireKeys.kind: _syncKind},
+  PlaceCueRequest(:final x, :final y) => <String, Object?>{
+    PoolWireKeys.kind: _placeKind,
+    PoolWireKeys.x: _round(x),
+    PoolWireKeys.y: _round(y),
+  },
+  RematchRequest() => const <String, Object?>{
+    PoolWireKeys.kind: _rematchKind,
+  },
+};
 
 Map<String, Object?> _encodeShot(String kind, ShotCommand shot) =>
     <String, Object?>{

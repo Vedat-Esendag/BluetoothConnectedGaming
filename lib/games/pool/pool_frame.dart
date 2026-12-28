@@ -30,6 +30,7 @@ class PoolFrame {
     required this.snapshot,
     required this.gameState,
     required this.moving,
+    this.answered = 0,
     this.cue,
     this.ballHit = 0,
     this.cushionHit = 0,
@@ -47,6 +48,10 @@ class PoolFrame {
 
   /// Whether balls are still rolling, so nobody may shoot.
   final bool moving;
+
+  /// The number of the joiner's latest request that this frame takes into
+  /// account. Until it reaches a request, the frame says nothing about it.
+  final int answered;
 
   /// The host's cue, while it is the host's turn to use it.
   final PoolCue? cue;

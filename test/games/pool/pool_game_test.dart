@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
@@ -83,6 +85,22 @@ void main() {
         greaterThanOrEqualTo(game.gameState.pocketed.length),
       );
       expect(game.gameState.isBreak, isFalse);
+    });
+
+    test('a scratched cue ball is seen to drop before it comes back', () {
+      final game = PoolGame();
+      expect(game.startPlacing(-5, 0), isTrue);
+      game
+        ..movePlacing(-9, -4)
+        ..endPlacing()
+        ..shoot(const ShotCommand(angle: -3 * math.pi / 4, power: 0.07));
+      var framesDown = 0;
+      while (!game.canShoot) {
+        game.update(PoolSimulation.fixedDt);
+        if (game.snapshot.balls.first.pocketed) framesDown++;
+      }
+      expect(game.gameState.lastFoul, PoolFoul.scratch);
+      expect(framesDown, greaterThan(15));
     });
 
     test('keeps score from one game to the next', () {

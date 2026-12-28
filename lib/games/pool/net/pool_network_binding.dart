@@ -43,13 +43,11 @@ class PoolNetworkBinding {
     );
 
     if (_session.isHost) {
-      _game
-        ..onFrame = _onHostFrame
-        ..onResync = () => _forceNextBroadcast = true;
+      _game.onFrame = _onHostFrame;
     } else {
       _game.onRequest = _onClientRequest;
       // The host's first frame may have gone out before this screen opened.
-      _onClientRequest(const SyncRequest());
+      _game.sync();
     }
   }
 
@@ -66,10 +64,15 @@ class PoolNetworkBinding {
   StreamSubscription<PeerConnectionState>? _connectionSub;
 
   PoolFrame? _lastSent;
-  bool _forceNextBroadcast = false;
   double _ballHit = 0;
   double _cushionHit = 0;
-  bool _isShowingAim = false;
+
+  /// Whether something for the host to look at is being sent, and what it
+  /// should see after that.
+  bool _isShowing = false;
+  (PoolRequest, int)? _nextToShow;
+
+  bool _isDisposed = false;
 
   /// Live link state, so the game can show the connection-lost overlay (#28).
   ValueListenable<PeerConnectionState> get connection => _connectionNotifier;
@@ -86,9 +89,8 @@ class PoolNetworkBinding {
     final last = _lastSent;
     // Rules changes, the table starting or stopping and the cue being let go
     // are the frames that must not wait: they are what the other player reacts
-    // to. An answer to a request is forced, because nothing may have changed.
+    // to.
     final isUrgent =
-        _forceNextBroadcast ||
         last == null ||
         frame.gameState != last.gameState ||
         frame.moving != last.moving ||
@@ -96,11 +98,12 @@ class PoolNetworkBinding {
     if (!isUrgent) {
       final isDue = frame.clock - last.clock >= 1 / broadcastHz - 0.001;
       final hasChanged =
-          frame.snapshot != last.snapshot || frame.cue != last.cue;
+          frame.answered != last.answered ||
+          frame.snapshot != last.snapshot ||
+          frame.cue != last.cue;
       if (!isDue || !hasChanged) return;
     }
 
-    _forceNextBroadcast = false;
     _lastSent = frame;
     final payload = encodePoolFrame(
       PoolFrame(
@@ -108,6 +111,7 @@ class PoolNetworkBinding {
         snapshot: frame.snapshot,
         gameState: frame.gameState,
         moving: frame.moving,
+        answered: frame.answered,
         cue: frame.cue,
         ballHit: _ballHit,
         cushionHit: _cushionHit,
@@ -117,33 +121,47 @@ class PoolNetworkBinding {
     unawaited(_send(MessageType.state, payload));
   }
 
-  void _onClientRequest(PoolRequest request) {
-    if (request is! AimRequest) {
-      unawaited(_send(MessageType.input, encodePoolRequest(request)));
-      return;
+  void _onClientRequest(PoolRequest request, int number) {
+    final isOnlyForShow = switch (request) {
+      AimRequest() => true,
+      PlaceCueRequest(:final isCarrying) => isCarrying,
+      _ => false,
+    };
+    if (!isOnlyForShow) {
+      _nextToShow = null;
+      unawaited(_sendRequest(request, number));
+    } else if (_isShowing) {
+      // Only the latest is worth sending. On a slow link the rest would queue
+      // up in front of the shot.
+      _nextToShow = (request, number);
+    } else {
+      unawaited(_show(request, number));
     }
-    // Only the latest aim is worth sending. On a slow link the rest would queue
-    // up in front of the shot.
-    if (_isShowingAim) return;
-    _isShowingAim = true;
-    unawaited(
-      _send(
-        MessageType.input,
-        encodePoolRequest(request),
-      ).whenComplete(() => _isShowingAim = false),
-    );
   }
+
+  Future<void> _show(PoolRequest request, int number) async {
+    _isShowing = true;
+    await _sendRequest(request, number);
+    _isShowing = false;
+    final next = _nextToShow;
+    _nextToShow = null;
+    if (next != null && !_isDisposed) await _show(next.$1, next.$2);
+  }
+
+  Future<void> _sendRequest(PoolRequest request, int number) =>
+      _send(MessageType.input, encodePoolRequest(request, number));
 
   void _onMessage(PeerMessage message) {
     if (_session.isHost) {
       if (message.type != MessageType.input.wire) return;
       final request = decodePoolRequest(message.payload);
-      if (request == null) {
+      final number = decodeRequestNumber(message.payload);
+      if (request == null || number == null) {
         _rejected++;
         return;
       }
       // The game re-checks that the request is allowed before acting on it.
-      _game.applyRemoteRequest(request);
+      _game.applyRemoteRequest(request, number: number);
       return;
     }
 
@@ -162,6 +180,7 @@ class PoolNetworkBinding {
     try {
       await _session.transport.send(type, payload);
     } on PeerConnectionClosed {
+      if (_isDisposed) return;
       // The link dropped; the connection listener drives the UI response.
       _connectionNotifier.value = PeerConnectionState.disconnected;
     }
@@ -173,9 +192,9 @@ class PoolNetworkBinding {
 
   /// Stop listening and detach from the game.
   Future<void> dispose() async {
+    _isDisposed = true;
     _game
       ..onFrame = null
-      ..onResync = null
       ..onRequest = null;
     await _incomingSub?.cancel();
     await _connectionSub?.cancel();

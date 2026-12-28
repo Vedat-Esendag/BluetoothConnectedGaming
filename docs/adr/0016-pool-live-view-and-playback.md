@@ -24,13 +24,16 @@ rolling past a side pocket fell in and none ever rattled.
    host's clock. `PoolPlayback` moves balls in straight lines between frames and
    releases a frame's news, such as a change of turn, at the moment it belongs
    to. Frames go out at up to 30 a second, and only when something changed.
-4. **Both sides announce themselves.** The host sends the table when it opens
+4. **Requests are numbered.** Every host frame says which request it has dealt
+   with. After a shot or a placement the guest ignores frames from before it, so
+   late news cannot undo either one. This replaces the batched resend of 0013.
+5. **Both sides announce themselves.** The host sends the table when it opens
    and the joiner sends a `sync` request, so whichever opens last still gets it.
    This allows the host to toss for the first break.
-5. **Cushions have gaps and jaws**, with the measurements of the rendered table
+6. **Cushions have gaps and jaws**, with the measurements of the rendered table
    (ADR-0014). `PoolTable.cushions` serves the simulation and the aim line, and
    a change there needs the picture made again.
-6. **Break from behind the head string**, with the cue ball placed by the
+7. **Break from behind the head string**, with the cue ball placed by the
    breaker. Games won are counted across rematches.
 
 ## Consequences

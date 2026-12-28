@@ -128,10 +128,28 @@ class PoolSimulation {
     double spin(double offset) =>
         2.5 * speed * offset.clamp(-1.0, 1.0) * _miscueLimit;
 
+    _strikeTouchingBall(cue, direction);
     cue
       ..roll = direction * spin(command.height)
       ..body.linearVelocity = direction * speed
       ..body.angularVelocity = spin(command.side) / PoolTable.ballRadius;
+  }
+
+  /// Records a ball that the cue ball already rests against as struck when the
+  /// shot goes into it. The two never come into contact, because they are.
+  void _strikeTouchingBall(_Ball cue, Vector2 direction) {
+    const touching = PoolTable.ballRadius * 2 + 0.015;
+    var straightest = 0.0;
+    for (final ball in _balls.skip(1)) {
+      if (ball.pocketed) continue;
+      final between = ball.body.position - cue.body.position;
+      final distance = between.length;
+      if (distance > touching) continue;
+      final into = between.dot(direction) / distance;
+      if (into <= straightest) continue;
+      straightest = into;
+      _contacts.firstStruck = ball.id;
+    }
   }
 
   /// Slows every ball the way cloth does, for one substep.

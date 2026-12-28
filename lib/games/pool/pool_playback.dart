@@ -28,6 +28,10 @@ class PoolPlayback {
   /// changing pace.
   static const double _tolerance = 0.12;
 
+  /// More frames than ever wait while the game is on screen. Nothing plays them
+  /// while the app is in the background, and the host must not fill the memory.
+  static const int mostWaiting = 60;
+
   final Queue<PoolFrame> _waiting = Queue<PoolFrame>();
   PoolFrame? _last;
   double _now = 0;
@@ -45,6 +49,7 @@ class PoolPlayback {
       _now = frame.clock;
     }
     _waiting.add(frame);
+    if (_waiting.length > mostWaiting) _waiting.removeFirst();
   }
 
   /// Move on by [dt] seconds, and return the frames whose moment has come.

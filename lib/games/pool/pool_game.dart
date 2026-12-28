@@ -56,9 +56,9 @@ class PoolGame extends FlameGame {
   /// doesn't trigger a huge burst of steps in a single update.
   static const int _maxCatchUpSteps = 8;
 
-  /// How soon after a remote request the client is sent the result, in seconds.
-  /// Batching them caps what a peer that floods requests can make us send.
-  static const double _resyncDelay = 0.1;
+  /// How long a shot goes on after its last ball drops, in simulation steps, so
+  /// that a cue ball is seen to fall before it is back on the table.
+  static const int _dropSteps = 24;
 
   /// How often a client shows the host what it is lining up, in seconds.
   static const double _aimInterval = 0.1;
@@ -76,13 +76,10 @@ class PoolGame extends FlameGame {
   /// for a local or client game.
   ValueChanged<PoolFrame>? onFrame;
 
-  /// Called on the host just before a frame that answers the client and must
-  /// reach it even if nothing has changed.
-  VoidCallback? onResync;
-
   /// Called on a client when the player does something, so it can be sent to the
-  /// host instead of decided locally. Null for a local or host game.
-  ValueChanged<PoolRequest>? onRequest;
+  /// host instead of decided locally, with a number for the host's frames to
+  /// refer to. Null for a local or host game.
+  void Function(PoolRequest request, int number)? onRequest;
 
   /// Called as anything a player would hear happens on this screen.
   ValueChanged<PoolTableEvent>? onTableEvent;
@@ -111,17 +108,23 @@ class PoolGame extends FlameGame {
   double _accumulator = 0;
   ShotCommand? _pendingShot;
   bool _settling = false;
+  int _stepsSinceDrop = _dropSteps;
 
-  /// Whether balls were moving in the last frame shown. Client only.
-  bool _hostIsMoving = false;
+  /// How many requests a client has made, and which one the table must wait
+  /// for, if any. Frames sent before the host saw that one are out of date.
+  int _asked = 0;
+  int? _awaited;
+
+  /// The latest request the host has dealt with. Host only.
+  int _answered = 0;
   PoolPlayer _breaker;
-  double? _resyncIn;
   PoolHits _hits = (ball: 0, cushion: 0);
   Set<int> _pocketedBeforeShot = const <int>{};
 
   double? _aimAngle;
   double _power = 0;
   (double, double)? _placing;
+  (double, double) _pickedUpFrom = (0, 0);
   _Stroke? _stroke;
   _OpponentCue? _opponentCue;
   PoolRequest? _lastShown;
@@ -172,7 +175,7 @@ class PoolGame extends FlameGame {
 
   /// How far the cue is drawn back, as shot power from 0 to 1.
   double get power => _power;
-  set power(double value) => _power = canShoot ? value : 0;
+  set power(double value) => _power = aim == null ? 0 : value;
 
   /// Where the cue will strike: right and up are positive, each -1 to 1.
   Offset tip = Offset.zero;
@@ -226,8 +229,20 @@ class PoolGame extends FlameGame {
     // Hold further shots until the host answers. It always does: with the
     // rolling table, or with the unchanged one if it refuses.
     _settling = true;
-    onRequest?.call(ShotRequest(command));
+    _ask(ShotRequest(command), isAwaited: true);
   }
+
+  void _ask(PoolRequest request, {bool isAwaited = false}) {
+    final number = ++_asked;
+    if (isAwaited) {
+      _awaited = number;
+      _lastShown = null;
+    }
+    onRequest?.call(request, number);
+  }
+
+  /// Ask the host for the table as it is. Client only.
+  void sync() => _ask(const SyncRequest());
 
   void _startStroke(_Stroke stroke) {
     _stroke = stroke;
@@ -243,7 +258,8 @@ class PoolGame extends FlameGame {
     final cue = _lastSnapshot.balls.first;
     final isOnCue = (Offset(x, y) - Offset(cue.x, cue.y)).distance <= reach;
     if (!canPlaceCue || !isOnCue) return false;
-    _placing = (cue.x, cue.y);
+    _placing = _pickedUpFrom = (cue.x, cue.y);
+    _power = 0;
     return true;
   }
 
@@ -276,8 +292,8 @@ class PoolGame extends FlameGame {
     _placing = null;
     if (mode != PoolMode.client) return;
     // The host has been moving the ball along with the finger.
-    final cue = _lastSnapshot.balls.first;
-    onRequest?.call(PlaceCueRequest(cue.x, cue.y));
+    final (x, y) = _pickedUpFrom;
+    _placeOnHost(x, y);
   }
 
   /// Put the cue ball down where it was carried.
@@ -288,12 +304,16 @@ class PoolGame extends FlameGame {
     final (x, y) = spot;
     _aimAngle = null;
     if (mode == PoolMode.client) {
-      // Shown at once so the ball does not jump back while the host answers.
-      _lastSnapshot = _lastSnapshot.withCueAt(x, y);
-      onRequest?.call(PlaceCueRequest(x, y));
+      _placeOnHost(x, y);
     } else if (_placeCue(x, y)) {
       _lastSnapshot = _sim.snapshot();
     }
+  }
+
+  void _placeOnHost(double x, double y) {
+    // Shown at once so the ball does not jump back while the host answers.
+    _lastSnapshot = _lastSnapshot.withCueAt(x, y);
+    _ask(PlaceCueRequest(x, y), isAwaited: true);
   }
 
   bool _placeCue(double x, double y) =>
@@ -302,7 +322,7 @@ class PoolGame extends FlameGame {
   /// Start the next game. Either player may ask once this one is over.
   void rematch() {
     if (mode == PoolMode.client) {
-      onRequest?.call(const RematchRequest());
+      _ask(const RematchRequest());
     } else {
       resetGame();
     }
@@ -312,10 +332,13 @@ class PoolGame extends FlameGame {
   ///
   /// The host is the authority (ADR-0003), so everything is re-checked here
   /// rather than trusting that the client asked at a legal moment: a client
-  /// that shoots out of turn — buggy or hostile — changes nothing, and is
-  /// simply sent the true state again.
-  void applyRemoteRequest(PoolRequest request) {
+  /// that shoots out of turn — buggy or hostile — changes nothing. Either way
+  /// the next frame says that request [number] has been dealt with, and shows
+  /// the true state.
+  void applyRemoteRequest(PoolRequest request, {int number = 0}) {
     if (mode != PoolMode.host) return;
+    // An aim is only for show, so it needs no answer.
+    if (request is! AimRequest) _answered = number;
     final state = _rules.state;
     final isTheirTurn =
         !_settling &&
@@ -327,9 +350,8 @@ class PoolGame extends FlameGame {
         _startStroke(_Stroke.landed(shot, _lastSnapshot));
         _raise(PoolTableEventKind.cueStrike, shot.power);
         _applyShot(shot);
-      case AimRequest(:final shot):
-        // Only for show, so one that comes too late needs no answer.
-        if (isTheirTurn) _showOpponent(shot);
+      case AimRequest(:final shot) when isTheirTurn:
+        _showOpponent(shot);
       case RematchRequest() when state.isGameOver:
         resetGame();
       case PlaceCueRequest(:final x, :final y)
@@ -338,7 +360,7 @@ class PoolGame extends FlameGame {
         // They no longer aim from where they did.
         _opponentCue = null;
       default:
-        _resyncIn ??= _resyncDelay;
+        break;
     }
   }
 
@@ -349,6 +371,13 @@ class PoolGame extends FlameGame {
   }
 
   void _adopt(PoolFrame frame) {
+    final awaited = _awaited;
+    if (awaited != null) {
+      if (frame.answered < awaited) return;
+      _awaited = null;
+      final isRefused = !frame.moving && frame.gameState == gameState;
+      if (isRefused && (_stroke?.isSwinging ?? false)) _stroke = null;
+    }
     final hadStarted = _settling;
     _raiseDrops(_lastSnapshot, frame.snapshot);
     _raiseHits((ball: frame.ballHit, cushion: frame.cushionHit));
@@ -372,15 +401,10 @@ class PoolGame extends FlameGame {
       _opponentCue = null;
     }
 
-    // The host refused the shot being swung at.
-    if (!frame.moving && (_stroke?.isSwinging ?? false) && cue == null) {
-      _stroke = null;
-    }
-
     _lastSnapshot = frame.snapshot;
     // The host owns "is the table still moving": a client that guessed would
     // re-enable its own controls a frame early.
-    _settling = _hostIsMoving = frame.moving;
+    _settling = frame.moving;
     if (stateNotifier.value != frame.gameState) {
       stateNotifier.value = frame.gameState;
     }
@@ -418,6 +442,7 @@ class PoolGame extends FlameGame {
     _settling = false;
     _pendingShot = null;
     _accumulator = 0;
+    _stepsSinceDrop = _dropSteps;
     _pocketedBeforeShot = const <int>{};
     _aimAngle = null;
     _power = 0;
@@ -441,7 +466,7 @@ class PoolGame extends FlameGame {
     } else {
       _advanceSimulation(dt);
     }
-    if (mode == PoolMode.host) _publish(dt);
+    if (mode == PoolMode.host) _publish();
     canShootNotifier.value = canShoot;
     _motion.advance(_shownSnapshot, dt);
   }
@@ -462,8 +487,7 @@ class PoolGame extends FlameGame {
     final wasSwinging = stroke.isSwinging;
     // A shot sent to the host waits just short of the ball, so that the ball
     // moves off as the cue lands and not a moment later.
-    final isWaiting =
-        mode == PoolMode.client && !stroke.isOpponent && !_hostIsMoving;
+    final isWaiting = !stroke.isOpponent && _awaited != null;
     stroke.advance(dt, isWaiting: isWaiting);
     if (stroke.isOver) _stroke = null;
     if (!wasSwinging || stroke.isSwinging) return;
@@ -475,22 +499,17 @@ class PoolGame extends FlameGame {
   void _showHost() {
     if (_clock - _shownAt < _aimInterval) return;
     final request = switch ((_placing, aim)) {
-      ((final x, final y), _) => PlaceCueRequest(x, y),
+      ((final x, final y), _) => PlaceCueRequest(x, y, isCarrying: true),
       (null, final ShotCommand shot) => AimRequest(shot),
       _ => null,
     };
     if (request == null || request == _lastShown) return;
     _lastShown = request;
     _shownAt = _clock;
-    onRequest?.call(request);
+    _ask(request);
   }
 
-  void _publish(double dt) {
-    final left = _resyncIn;
-    if (left != null) {
-      _resyncIn = left > dt ? left - dt : null;
-      if (_resyncIn == null) onResync?.call();
-    }
+  void _publish() {
     final stroke = _stroke;
     final aim = this.aim;
     onFrame?.call(
@@ -499,6 +518,7 @@ class PoolGame extends FlameGame {
         snapshot: _shownSnapshot,
         gameState: gameState,
         moving: _settling,
+        answered: _answered,
         cue: stroke != null && stroke.isSwinging
             ? PoolCue(stroke.shot, released: true)
             : aim == null
@@ -523,8 +543,9 @@ class PoolGame extends FlameGame {
       cushion: math.max(_hits.cushion, hits.cushion),
     );
     _raiseHits(hits);
-    _raiseDrops(before, _lastSnapshot);
-    if (_sim.isAtRest) _resolveShot();
+    final hasDropped = _raiseDrops(before, _lastSnapshot);
+    _stepsSinceDrop = hasDropped ? 0 : _stepsSinceDrop + 1;
+    if (_sim.isAtRest && _stepsSinceDrop >= _dropSteps) _resolveShot();
   }
 
   void _raise(PoolTableEventKind kind, double strength) =>
@@ -537,11 +558,13 @@ class PoolGame extends FlameGame {
     }
   }
 
-  void _raiseDrops(PoolSnapshot before, PoolSnapshot after) {
+  /// Returns whether there were any.
+  bool _raiseDrops(PoolSnapshot before, PoolSnapshot after) {
     final dropped = _pocketedIds(after).difference(_pocketedIds(before));
     for (var i = 0; i < dropped.length; i++) {
       _raise(PoolTableEventKind.ballDrop, _dropStrength);
     }
+    return dropped.isNotEmpty;
   }
 
   void _resolveShot() {

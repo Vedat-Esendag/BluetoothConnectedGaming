@@ -118,6 +118,21 @@ void main() {
       expect(sim.railContacted, isTrue);
     });
 
+    test('shooting into a ball the cue ball rests against strikes it', () {
+      int? struck(double angle) {
+        final sim = PoolSimulation();
+        final apex = sim.snapshot().balls[1];
+        expect(sim.placeCue(apex.x - 0.5901, apex.y), isTrue);
+        return (sim
+              ..beginShot()
+              ..step(<ShotCommand>[ShotCommand(angle: angle, power: 0.1)]))
+            .firstBallStruck;
+      }
+
+      expect(struck(0.3), 1);
+      expect(struck(math.pi), isNull, reason: 'shot away from it');
+    });
+
     group('pockets', () {
       /// Whether the cue ball, alone in its half, drops when rolled from
       /// ([x], [y]) towards ([toX], [toY]).
