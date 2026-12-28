@@ -6,20 +6,36 @@ a byte over a radio. **This checklist is the only thing that
 does.** Run it before merging any change to `lib/core/transport/ble/`, and once
 in full before a release.
 
-## Short version: two iPhones, ten minutes
+## Short version: an iPhone and a Mac, ten minutes
 
-1. On a Mac with Xcode, open `ios/Runner.xcworkspace` once and pick your team
-   under Signing & Capabilities. A free Apple ID works.
-2. Plug in the first iPhone and run `flutter run --release`. Repeat with the
-   second. A release build keeps working after you unplug it.
-3. Turn Wi-Fi off on both, to prove it is not needed.
-4. Do steps 2.1 to 2.5, 3.1 to 3.4, 4.1, 4.5 and 4.6 below.
+A Mac can be the second player: it runs the same app over the same Apple
+Bluetooth API. You need Xcode and Flutter on it.
 
-If those pass, the connection works. The rest is for before a release.
+1. **Mac:** start the app with
+   ```
+   flutter build macos --release
+   open build/macos/Build/Products/Release/bluetooth_connected_gaming.app
+   ```
+   Use `open`, not `flutter run`. Started from a terminal or an editor, macOS
+   checks *that* program's Bluetooth permission and may kill the app.
+2. **iPhone:** plug it in and run `flutter run --release -d <iPhone>` (find the
+   name with `flutter devices`). If signing fails, open `ios/Runner.xcworkspace`
+   and pick your team under Signing & Capabilities. A free Apple ID works.
+3. Allow Bluetooth on both, then turn Wi-Fi off on both to prove it is not
+   needed. Keep the Mac's window visible: macOS slows down hidden apps, and the
+   iPhone may think the Mac has left.
+4. Do steps 2.1 to 2.5, 3.1 to 3.4, 4.1, 4.5 and 4.6 below, once with the iPhone
+   hosting and once with the Mac hosting.
+
+With two iPhones, do step 2 on each and skip the Mac.
+
+If those pass, the connection works. A Mac's radio is not an iPhone's, so a
+release still needs a pass on two phones, and the rest of this list.
 
 ## What you need
 
-- **Two phones.** iPhone + iPhone first (ADR-0012). While Android is supported,
+- **Two devices.** An iPhone and a Mac to start with, two phones for a release:
+  iPhone + iPhone first (ADR-0012). While Android is supported,
   a release also needs one **Android + iPhone** pass, each hosting once.
 - A debug build on both (`flutter run`), so you can read the console.
 - Bluetooth on, app permissions not yet granted on at least one device (so the

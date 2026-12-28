@@ -67,3 +67,18 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build ios --no-codesign
+
+  # The Mac stands in for a second phone when testing Bluetooth.
+  build-macos:
+    name: Build macOS
+    runs-on: macos-latest
+    needs: analyze-and-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release

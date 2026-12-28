@@ -41,6 +41,7 @@ All notable changes to this project are documented here. Format follows
 - Each phone notices within about 10 seconds that the other is gone, and at once
   when it leaves on purpose (ADR-0012).
 - The screen stays on while hosting, joining and playing.
+- The app can use Bluetooth on a Mac, so one can be the second player in a test.
 - Players who picked different games are told so instead of being connected.
 - Tests that run both radio adapters against the plugin's own iOS and Android
   classes, and a full host-and-join between two simulated iPhones.
