@@ -14,6 +14,7 @@ Uint8List handshakeBytes(PeerRole role) => chunkFrame(
     payload: <String, Object?>{
       HandshakeKeys.name: 'Sam',
       HandshakeKeys.role: role.name,
+      HandshakeKeys.game: 'pool',
     },
   ).toWire(),
   maxChunkBytes: 512,

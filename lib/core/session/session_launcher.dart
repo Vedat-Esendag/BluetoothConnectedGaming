@@ -24,6 +24,7 @@ class SessionLauncher {
     required PeerConnection connection,
     required PeerRole role,
     required String localName,
+    required String gameId,
     Duration handshakeTimeout = const Duration(seconds: 10),
   }) async {
     final transport = PeerConnectionTransport(
@@ -36,6 +37,7 @@ class SessionLauncher {
         transport: transport,
         localRole: role,
         localName: localName,
+        gameId: gameId,
         timeout: handshakeTimeout,
       );
     } on Object {

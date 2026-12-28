@@ -30,6 +30,7 @@ class _FakeLauncher implements SessionLauncher {
     required PeerConnection connection,
     required PeerRole role,
     required String localName,
+    required String gameId,
     Duration handshakeTimeout = const Duration(seconds: 10),
   }) async {
     launchedAs = role;
@@ -99,6 +100,7 @@ void main() {
   LobbyController build({SessionLauncher? launcher}) => LobbyController(
     host: host,
     scanner: scanner,
+    gameId: 'pool',
     launcher: launcher ?? _FakeLauncher(),
   );
 

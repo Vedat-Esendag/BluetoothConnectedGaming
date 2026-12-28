@@ -104,6 +104,7 @@ void main() {
     lobby = LobbyController(
       host: BluetoothLowEnergyHost(manager: peripheral),
       scanner: BluetoothLowEnergyScanner(manager: central),
+      gameId: 'pool',
     );
     addTearDown(lobby.dispose);
   }

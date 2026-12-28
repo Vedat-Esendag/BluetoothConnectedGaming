@@ -12,6 +12,9 @@ abstract final class HandshakeKeys {
 
   /// The role the sender believes it holds.
   static const String role = 'role';
+
+  /// Id of the mini-game the sender picked.
+  static const String game = 'game';
 }
 
 /// Shown in place of a name the peer sent that was empty or unusable.
@@ -28,6 +31,9 @@ enum HandshakeFailure {
   /// The peer's handshake disagreed about roles — both sides claimed host, or
   /// both claimed client.
   roleConflict,
+
+  /// The two players picked different mini-games.
+  gameMismatch,
 }
 
 /// Raised when [performHandshake] cannot establish a session.
@@ -52,7 +58,8 @@ class HandshakeException implements Exception {
 /// other's. Roles are *not* negotiated — whoever advertised is the host, which
 /// the lobby already knows — so the peer's claimed role is only used to detect
 /// a genuine mismatch (two hosts, or two clients), which means the two devices
-/// disagree about the session and must not start a game.
+/// disagree about the session and must not start a game. The same goes for two
+/// players who picked different games.
 ///
 /// The peer's name is untrusted input: it is scrubbed and truncated before it
 /// can reach a widget.
@@ -60,6 +67,7 @@ Future<GameSession> performHandshake({
   required PeerTransport transport,
   required PeerRole localRole,
   required String localName,
+  required String gameId,
   Duration timeout = const Duration(seconds: 10),
 }) async {
   final peerHandshake = Completer<PeerMessage>();
@@ -92,6 +100,7 @@ Future<GameSession> performHandshake({
     await transport.send(MessageType.handshake, <String, Object?>{
       HandshakeKeys.name: sanitizeDisplayName(localName, fallback: 'Player'),
       HandshakeKeys.role: localRole.name,
+      HandshakeKeys.game: gameId,
     });
     message = await peerHandshake.future.timeout(
       timeout,
@@ -105,6 +114,9 @@ Future<GameSession> performHandshake({
   final claimedRole = message.payload[HandshakeKeys.role];
   if (claimedRole is String && claimedRole == localRole.name) {
     throw const HandshakeException(HandshakeFailure.roleConflict);
+  }
+  if (message.payload[HandshakeKeys.game] != gameId) {
+    throw const HandshakeException(HandshakeFailure.gameMismatch);
   }
 
   return GameSession(

@@ -116,11 +116,13 @@ void main() {
         transport: hostTransport,
         localRole: PeerRole.host,
         localName: 'Vedat',
+        gameId: 'pool',
       );
       final clientSide = performHandshake(
         transport: clientTransport,
         localRole: PeerRole.client,
         localName: 'Sam',
+        gameId: 'pool',
       );
 
       final host = await hostSide;
@@ -141,11 +143,13 @@ void main() {
           transport: hostTransport,
           localRole: PeerRole.host,
           localName: 'Vedat',
+          gameId: 'pool',
         );
         final clientSide = performHandshake(
           transport: clientTransport,
           localRole: PeerRole.client,
           localName: 'Sam\u202E${'!' * 200}',
+          gameId: 'pool',
         );
 
         final host = await hostSide;
@@ -167,6 +171,7 @@ void main() {
           transport: hostTransport,
           localRole: PeerRole.host,
           localName: 'Vedat',
+          gameId: 'pool',
           timeout: const Duration(milliseconds: 30),
         ),
         throwsA(
@@ -184,11 +189,13 @@ void main() {
         transport: hostTransport,
         localRole: PeerRole.host,
         localName: 'Vedat',
+        gameId: 'pool',
       );
       final otherHost = performHandshake(
         transport: clientTransport,
         localRole: PeerRole.host,
         localName: 'Sam',
+        gameId: 'pool',
       );
 
       // Attach both expectations before awaiting: each side rejects, and an
@@ -216,12 +223,16 @@ void main() {
         transport: hostTransport,
         localRole: PeerRole.host,
         localName: 'Vedat',
+        gameId: 'pool',
       );
 
       // A minimal (but well-formed) handshake with no name field at all.
       await clientTransport.send(
         MessageType.handshake,
-        const <String, Object?>{HandshakeKeys.role: 'client'},
+        const <String, Object?>{
+          HandshakeKeys.role: 'client',
+          HandshakeKeys.game: 'pool',
+        },
       );
 
       expect((await hostSide).remotePlayerName, fallbackPeerName);
@@ -232,6 +243,7 @@ void main() {
         transport: hostTransport,
         localRole: PeerRole.host,
         localName: 'Vedat',
+        gameId: 'pool',
       );
 
       await pumpEventQueue();
