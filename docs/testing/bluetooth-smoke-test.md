@@ -1,21 +1,26 @@
 # Bluetooth smoke test (real devices)
 
-CI cannot test Bluetooth. It type-checks the radio adapters and runs the whole
-stack above them over a loopback link, but nothing in CI advertises, scans,
-pairs, or moves a byte over a radio. **This checklist is the only thing that
+CI cannot test Bluetooth. It runs the radio adapters against the plugin's own
+classes and a fake pair of iPhones, but nothing in CI advertises, scans, or moves
+a byte over a radio. **This checklist is the only thing that
 does.** Run it before merging any change to `lib/core/transport/ble/`, and once
 in full before a release.
 
-Two files carry all the untested risk — `bluetooth_low_energy_scanner.dart` and
-`bluetooth_low_energy_host.dart`. They are excluded from the CI coverage floor
-for exactly that reason (`tool/check_coverage.dart`), so this document is what
-stands in its place.
+## Short version: two iPhones, ten minutes
+
+1. On a Mac with Xcode, open `ios/Runner.xcworkspace` once and pick your team
+   under Signing & Capabilities. A free Apple ID works.
+2. Plug in the first iPhone and run `flutter run --release`. Repeat with the
+   second. A release build keeps working after you unplug it.
+3. Turn Wi-Fi off on both, to prove it is not needed.
+4. Do steps 2.1 to 2.5, 3.1 to 3.4, 4.1, 4.5 and 4.6 below.
+
+If those pass, the connection works. The rest is for before a release.
 
 ## What you need
 
-- **Two phones.** At least one Android/Android pass and one **Android + iOS**
-  pass — the cross-OS case is the one ADR-0002 committed to and the one most
-  likely to break.
+- **Two phones.** iPhone + iPhone first (ADR-0012). While Android is supported,
+  a release also needs one **Android + iPhone** pass, each hosting once.
 - A debug build on both (`flutter run`), so you can read the console.
 - Bluetooth on, app permissions not yet granted on at least one device (so the
   permission path gets exercised rather than skipped).
@@ -65,11 +70,12 @@ packet and not only in the GATT table (ADR-0006).
 
 | # | Step | Expected |
 |---|------|----------|
-| 4.1 | Mid-game, force-quit the app on B | A shows "Connection lost" naming B, within a few seconds. A does not freeze. |
+| 4.1 | Mid-game, force-quit the app on B | A shows "Connection lost" naming B, within about 10 seconds. A does not freeze. |
 | 4.2 | Tap "Back to games" on A | Returns to the game list cleanly. No stuck route, no crash. |
 | 4.3 | Repeat, but instead walk B out of range (~30 m or through a wall) | Same overlay on A. |
 | 4.4 | Mid-game, turn Bluetooth **off** on B | Both devices show the overlay. |
 | 4.5 | After any of the above, start a fresh game | Hosting and joining work again. Nothing is left advertising or connected from the dead session. |
+| 4.6 | Mid-game, go back to the game list on B | A shows "Connection lost" within a second. |
 
 ## 5. The awkward cases
 
@@ -79,10 +85,12 @@ These are the ones that find real bugs.
 |---|------|----------|
 | 5.1 | Both devices tap **Host** | Neither finds the other; both time out with "No game found nearby" (they are both advertising, neither scanning). Not a hang. |
 | 5.2 | Get a game running with A+B, then a **third** device scans and tries to join A | The third device fails to connect. A and B's game is unaffected — no stutter, no dropped turn. This is single-occupancy (ADR-0009 addendum). |
-| 5.3 | Device B joins, then immediately backgrounds the app before the handshake finishes | A reports the failure and returns to a usable state, rather than waiting forever. |
+| 5.3 | Device B joins, then immediately backgrounds the app before the handshake finishes | Within about 10 seconds A is back to waiting for a player, and B can join again. |
 | 5.4 | Start hosting on A, then cancel before anyone joins | A stops advertising: B's scan no longer lists it. |
 | 5.5 | Play for 5+ minutes continuously | No slowdown on either device, no growing lag between A's table and B's. |
-| 5.6 | Lock B's screen mid-game, then unlock | Either play resumes, or the connection-lost overlay appears. **Not** a silently dead game that still looks playable. |
+| 5.6 | Leave both phones untouched mid-game for longer than their auto-lock time | Neither screen turns off. |
+| 5.7 | A hosts Pool, B opens **Coin Flip** and taps A | B is told the games differ. A goes on waiting. |
+| 5.8 | Lock B's screen mid-game, then unlock | Either play resumes, or the connection-lost overlay appears. **Not** a silently dead game that still looks playable. |
 
 ## 6. What to record
 

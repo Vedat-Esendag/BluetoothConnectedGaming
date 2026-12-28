@@ -38,6 +38,12 @@ All notable changes to this project are documented here. Format follows
 - `MiniGameRegistry` tests and a `@visibleForTesting` reset seam (#24).
 - CI coverage floor of 80% (#25) via `tool/check_coverage.dart`, and the
   real-device smoke-test runbook (#26) that covers what CI cannot.
+- Each phone notices within about 10 seconds that the other is gone, and at once
+  when it leaves on purpose (ADR-0012).
+- The screen stays on while hosting, joining and playing.
+- Players who picked different games are told so instead of being connected.
+- Tests that run both radio adapters against the plugin's own iOS and Android
+  classes, and a full host-and-join between two simulated iPhones.
 
 ### Changed
 - **Bluetooth backend swapped** from `flutter_blue_plus` to
@@ -57,6 +63,19 @@ All notable changes to this project are documented here. Format follows
   test coverage was carried over and extended.
 
 ### Fixed
+- **No two phones could start a match.** The joiner looked the host up by an id
+  no platform accepts, the host withdrew its Bluetooth service just before the
+  handshake, and both sides read events that iOS does not have.
+- Bytes that arrive before the match is set up are held instead of lost.
+- Connecting, the handshake and disconnecting have time limits, so a host that
+  vanished no longer hangs the lobby.
+- A failed Bluetooth write ends the match instead of leaving both phones waiting.
+- A slow link skips to the newest game state instead of working through old ones.
+- A joiner that fails the handshake no longer ends hosting, and leaving the lobby
+  mid-connect closes the link.
+- On Android, larger packets are requested, and the first tap after granting
+  permission works.
+- CI pins Flutter 3.47.9 and Java 17, and checks pull requests on any branch.
 - Hardening from a security review of the transport: outbound writes are
   serialized (concurrent sends interleaved their chunks and killed the
   session); dropped frames are counted rather than logged (the log queue was a

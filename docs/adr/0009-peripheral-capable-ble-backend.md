@@ -86,9 +86,10 @@ What follows from it, and what stands in its place:
   pinning and are dropped.
 - **Single occupancy is enforced at the adapter.** Stopping the advertisement
   does *not* stop a GATT server accepting a central that already saw it, so once
-  a joiner is accepted the host withdraws the service (`stopAccepting`) and
-  refuses any further central outright. Without that, a second device could
-  connect after the lobby had moved on.
+  a joiner is accepted the host refuses any further central (`stopAccepting`).
+  Without that, a second device could connect after the lobby had moved on.
+  *(Amended by ADR-0012: this first said the service is withdrawn as well. It
+  must not be, because the match runs over it.)*
 
 If NearPlay ever carries something worth stealing, this is the decision to
 revisit — `writeEncrypted` permissions are available in the package.
