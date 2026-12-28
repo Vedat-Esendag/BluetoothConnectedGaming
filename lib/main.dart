@@ -1,6 +1,7 @@
 import 'package:bluetooth_connected_gaming/core/mini_game.dart';
 import 'package:bluetooth_connected_gaming/core/mini_game_registry.dart';
 import 'package:bluetooth_connected_gaming/games/coinflip/coinflip_descriptor.dart';
+import 'package:bluetooth_connected_gaming/games/land_grab/land_grab_descriptor.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_descriptor.dart';
 import 'package:bluetooth_connected_gaming/shell/lobby/lobby_screen.dart';
 import 'package:bluetooth_connected_gaming/shell/theme/nearplay_theme.dart';
@@ -17,7 +18,8 @@ void main() {
 void _registerGames() {
   MiniGameRegistry.instance
     ..register(const PoolDescriptor())
-    ..register(const CoinFlipDescriptor());
+    ..register(const CoinFlipDescriptor())
+    ..register(const LandGrabDescriptor());
   // Register additional mini-games here — one line each.
 }
 
