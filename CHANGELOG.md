@@ -7,6 +7,9 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Pass the Cup, a bluffing dice game for two phones. Re-roll in secret, claim a
+  hand, and your friend believes you or calls you a liar; three lives each. The
+  host sends each phone only the dice its player may see (ADR-0014).
 - Realistic Pool physics (ADR-0013): balls and table to the scale of a 7-foot
   bar table, balls that skid before they roll, follow, draw and side spin,
   cushions with their own bounce, and a break that opens the rack.
