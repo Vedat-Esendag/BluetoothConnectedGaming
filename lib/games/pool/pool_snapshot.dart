@@ -50,6 +50,14 @@ class PoolSnapshot {
   /// All balls, in a stable order (cue ball first).
   final List<BallSnapshot> balls;
 
+  /// This table with the cue ball at ([x], [y]) instead.
+  PoolSnapshot withCueAt(double x, double y) => PoolSnapshot(
+    balls: <BallSnapshot>[
+      BallSnapshot(id: balls.first.id, x: x, y: y, pocketed: false),
+      ...balls.skip(1),
+    ],
+  );
+
   @override
   bool operator ==(Object other) {
     if (other is! PoolSnapshot) return false;

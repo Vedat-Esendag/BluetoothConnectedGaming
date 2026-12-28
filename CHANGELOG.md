@@ -7,6 +7,18 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Realistic Pool physics (ADR-0013): balls and table to the scale of a 7-foot
+  bar table, balls that skid before they roll, follow, draw and side spin,
+  cushions with their own bounce, and a break that opens the rack.
+- Pool shot controls: an aim line with a ghost ball, a cue that draws back with
+  power, a choice of where to strike the cue ball, and a dead zone so a stray
+  touch never shoots and dragging back cancels.
+- Ball in hand: after a foul the next player drags the cue ball to any clear
+  spot, on either phone.
+- Both Pool players now see their group, the balls they have left, what the last
+  foul was and why a game was lost. Either may start a rematch, and the break
+  alternates.
+- The Pool table stands upright on a portrait screen.
 - **Two-device multiplayer works end to end.** A lobby (#6) hosts or joins, a
   handshake (#13) exchanges names and confirms roles, and the resulting
   `GameSession` is handed to the game (#17) — the argument that had been
@@ -26,9 +38,8 @@ All notable changes to this project are documented here. Format follows
   controls, and the winner card names the players.
 - Real 8-ball rules (#22): group assignment on the first legal pot,
   first-contact and rail fouls observed by a forge2d contact listener, and a
-  win condition that requires clearing your group before the 8. Ball-in-hand
-  placement, break requirements, and calling the 8-ball to a pocket remain out
-  of scope and are documented as such.
+  win condition that requires clearing your group before the 8. Calling shots is
+  left out on purpose (ADR-0013).
 - Coin Flip (#27), the second mini-game — proof that adding one touches nothing
   but its own folder and one line of `main.dart`.
 - A committed design-token set (colour, spacing, radius, type, motion) and a
@@ -57,6 +68,13 @@ All notable changes to this project are documented here. Format follows
   test coverage was carried over and extended.
 
 ### Fixed
+- Pool rules: potting the 8-ball on any foul loses, potting it on the break
+  spots it instead of ending the game, groups are no longer decided by the
+  break, a cushion hit before the first ball no longer makes a shot legal, and
+  the rack has the 8 in the middle.
+- A scratched cue ball could reappear on top of another ball.
+- The Pool guest could try to shoot while balls were still rolling, and could
+  miss the frame that ended a shot.
 - Hardening from a security review of the transport: outbound writes are
   serialized (concurrent sends interleaved their chunks and killed the
   session); dropped frames are counted rather than logged (the log queue was a

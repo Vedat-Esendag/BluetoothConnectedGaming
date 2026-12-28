@@ -1,6 +1,12 @@
+import 'dart:math' as math;
+
+import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_painter.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_request.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_simulation.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_viewport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/shot_command.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
@@ -28,8 +34,7 @@ enum PoolMode {
 /// floating-point rounding within a few seconds (ADR-0003, ADR-0008).
 ///
 /// It knows nothing about the transport: a host publishes snapshots through
-/// [onAuthoritativeState] and a client asks for shots through
-/// [onShotRequested]. `PoolNetworkBinding` is what connects those to a
+/// [onAuthoritativeState] and a client asks for things through [onRequest]. `PoolNetworkBinding` is what connects those to a
 /// `GameSession`.
 class PoolGame extends FlameGame {
   PoolGame({
@@ -43,6 +48,13 @@ class PoolGame extends FlameGame {
   /// doesn't trigger a huge burst of steps in a single update.
   static const int _maxCatchUpSteps = 8;
 
+  /// How long the cue takes to swing through once released, in seconds.
+  static const double _strikeDuration = 0.07;
+
+  /// How soon after a remote request the client is sent the result, in seconds.
+  /// Batching them caps what a peer that floods requests can make us send.
+  static const double _resyncDelay = 0.1;
+
   /// Whether this device simulates, or renders what it is told.
   final PoolMode mode;
 
@@ -50,14 +62,14 @@ class PoolGame extends FlameGame {
   /// state to broadcast. Null for a local or client game.
   ValueChanged<PoolSnapshot>? onAuthoritativeState;
 
-  /// Called on a client when the player takes a shot, so it can be sent to the
-  /// host instead of applied locally. Null for a local or host game.
-  ValueChanged<ShotCommand>? onShotRequested;
+  /// Called on a client when the player does something, so it can be sent to the
+  /// host instead of decided locally. Null for a local or host game.
+  ValueChanged<PoolRequest>? onRequest;
 
-  /// Called on the host when the game is restarted, so the reset frame is sent
-  /// even though the rules state may be identical to the one already
-  /// broadcast.
-  VoidCallback? onGameReset;
+  /// Called on the host just before it publishes a state that did not follow
+  /// from the last one by simulation, such as a new game or a placed cue ball,
+  /// so that the frame is sent even if the rules state is unchanged.
+  VoidCallback? onDiscontinuity;
 
   PoolSimulation _sim;
   PoolRulesEngine _rules;
@@ -74,6 +86,13 @@ class PoolGame extends FlameGame {
   double _accumulator = 0;
   ShotCommand? _pendingShot;
   bool _settling = false;
+  PoolPlayer _breaker = PoolPlayer.one;
+  double? _resyncIn;
+
+  ShotCommand? _aim;
+  bool _striking = false;
+  double _strikeProgress = 0;
+  (double, double)? _placing;
   Set<int> _pocketedBeforeShot = const <int>{};
 
   /// The seat this device plays. The host is Player 1 (#13); in local play the
@@ -85,10 +104,27 @@ class PoolGame extends FlameGame {
   /// game is ongoing, and — in a two-device match — it is this player's turn.
   bool get canShoot {
     final state = gameState;
-    if (_settling || state.isGameOver) return false;
+    if (_settling || _striking || state.isGameOver) return false;
     if (mode == PoolMode.local) return true;
     return state.currentPlayer == localSeat;
   }
+
+  /// Whether balls are still rolling.
+  bool get isMoving => _settling;
+
+  /// Whether the local player may move the cue ball before shooting.
+  bool get canPlaceCue => canShoot && gameState.ballInHand;
+
+  /// The shot being lined up, or null when none is. Drawn, never simulated.
+  ShotCommand? get aim => _aim;
+
+  /// Ignored once the cue is swinging: a released shot cannot be taken back.
+  set aim(ShotCommand? shot) {
+    if (!_striking) _aim = canShoot ? shot : null;
+  }
+
+  /// How the table sits on this screen.
+  PoolViewport get viewport => PoolViewport(Size(size.x, size.y));
 
   /// The current authoritative snapshot, for the host to broadcast.
   PoolSnapshot get snapshot => _lastSnapshot;
@@ -101,40 +137,128 @@ class PoolGame extends FlameGame {
   PoolGameState get gameState =>
       mode == PoolMode.client ? stateNotifier.value : _rules.state;
 
+  /// Swing the cue at the current [aim], shooting when it lands. Does nothing
+  /// if no shot is lined up.
+  void strike() {
+    if (_aim == null || !canShoot) return;
+    _striking = true;
+    _strikeProgress = 0;
+  }
+
   /// Take a shot as the local player.
   ///
   /// On a client this does not touch the simulation — the shot is handed to
-  /// [onShotRequested] and only becomes real when the host's next state frame
-  /// says so. Ignored while the table is settling, the game is over, or it is
-  /// the other player's turn.
+  /// [onRequest] and only becomes real when the host's next state frame says
+  /// so. Ignored while the table is settling, the game is over, or it is the
+  /// other player's turn.
   void shoot(ShotCommand command) {
     if (!canShoot) return;
     if (mode == PoolMode.client) {
-      onShotRequested?.call(command);
+      // Hold further shots until the host answers. It always does: with the
+      // rolling table, or with the unchanged one if it refuses.
+      _settling = true;
+      onRequest?.call(ShotRequest(command));
       return;
     }
     _applyShot(command);
   }
 
-  /// Apply a shot the client sent us. Host only.
+  /// Pick up the cue ball if ([x], [y]) is on it and the player may move it.
+  bool startPlacing(double x, double y) {
+    const reach = PoolTable.ballRadius * 3;
+    final cue = _lastSnapshot.balls.first;
+    final isOnCue =
+        math.pow(x - cue.x, 2) + math.pow(y - cue.y, 2) <= reach * reach;
+    if (!canPlaceCue || !isOnCue) return false;
+    _placing = (cue.x, cue.y);
+    return true;
+  }
+
+  /// Carry the cue ball to ([x], [y]). Where it cannot rest, it stays at the
+  /// last spot where it could.
+  void movePlacing(double x, double y) {
+    if (_placing == null) return;
+    if (PoolTable.isClear(
+      _lastSnapshot,
+      x,
+      y,
+      ignoring: PoolRulesEngine.cueBall,
+    )) {
+      _placing = (x, y);
+    }
+  }
+
+  /// Forget any aim or carried cue ball, leaving the table as it was.
+  void cancelGesture() {
+    aim = null;
+    _placing = null;
+  }
+
+  /// Put the cue ball down where it was carried.
+  void endPlacing() {
+    final spot = _placing;
+    _placing = null;
+    if (spot == null || !canPlaceCue) return;
+    final (x, y) = spot;
+    if (mode == PoolMode.client) {
+      // Shown at once so the ball does not jump back while the host answers.
+      _lastSnapshot = _lastSnapshot.withCueAt(x, y);
+      onRequest?.call(PlaceCueRequest(x, y));
+      return;
+    }
+    if (!_sim.placeCue(x, y)) return;
+    _lastSnapshot = _sim.snapshot();
+    _publishJump();
+  }
+
+  /// Start the next game. Either player may ask once this one is over.
+  void rematch() {
+    if (mode == PoolMode.client) {
+      onRequest?.call(const RematchRequest());
+    } else {
+      resetGame();
+    }
+  }
+
+  /// Act on something the client asked for. Host only.
   ///
-  /// The host is the authority (ADR-0003), so it re-checks turn ownership here
+  /// The host is the authority (ADR-0003), so everything is re-checked here
   /// rather than trusting that the client asked at a legal moment: a client
-  /// that shoots out of turn — buggy or hostile — is silently ignored.
-  void applyRemoteShot(ShotCommand command) {
+  /// that shoots out of turn — buggy or hostile — changes nothing, and is
+  /// simply sent the true state again.
+  void applyRemoteRequest(PoolRequest request) {
     if (mode != PoolMode.host) return;
-    if (_settling || _rules.state.isGameOver) return;
-    if (_rules.state.currentPlayer != PoolPlayer.two) return;
-    _applyShot(command);
+    final state = _rules.state;
+    final isTheirTurn =
+        !_settling &&
+        !state.isGameOver &&
+        state.currentPlayer == PoolPlayer.two;
+    switch (request) {
+      case ShotRequest(:final shot)
+          when isTheirTurn && shot.power >= ShotCommand.minPower:
+        _applyShot(shot);
+      case RematchRequest() when state.isGameOver:
+        resetGame();
+      case PlaceCueRequest(:final x, :final y)
+          when isTheirTurn && state.ballInHand && _sim.placeCue(x, y):
+        _lastSnapshot = _sim.snapshot();
+        _resyncIn ??= _resyncDelay;
+      default:
+        _resyncIn ??= _resyncDelay;
+    }
   }
 
   /// Adopt the host's authoritative state. Client only.
-  void applyRemoteState(PoolSnapshot snapshot, PoolGameState gameState) {
+  void applyRemoteState(
+    PoolSnapshot snapshot,
+    PoolGameState gameState, {
+    required bool moving,
+  }) {
     if (mode != PoolMode.client) return;
     _lastSnapshot = snapshot;
     // The host owns "is the table still moving": a client that guessed would
     // re-enable its own controls a frame early.
-    _settling = false;
+    _settling = moving;
     if (stateNotifier.value != gameState) stateNotifier.value = gameState;
   }
 
@@ -148,25 +272,31 @@ class PoolGame extends FlameGame {
     _settling = true;
   }
 
-  /// Start a fresh game (the rematch action).
+  /// Rack a fresh game. Players take turns to break, so finishing a game hands
+  /// the next break to the other one.
   void resetGame() {
+    if (_rules.state.isGameOver) _breaker = _breaker.other;
     _sim = PoolSimulation();
-    _rules = PoolRulesEngine();
+    _rules = PoolRulesEngine(breaker: _breaker);
     _settling = false;
     _pendingShot = null;
     _accumulator = 0;
     _pocketedBeforeShot = const <int>{};
+    _aim = null;
+    _placing = null;
+    _striking = false;
     _lastSnapshot = _sim.snapshot();
     stateNotifier.value = _rules.state;
-    onGameReset?.call();
-    _publish();
+    _publishJump();
   }
 
   @override
   void update(double dt) {
     super.update(dt);
+    _advanceStrike(dt);
     // A client owns no simulation; its state arrives over the wire.
     if (mode == PoolMode.client) return;
+    _advanceResync(dt);
     _accumulator += dt;
     const maxAccumulator = PoolSimulation.fixedDt * _maxCatchUpSteps;
     if (_accumulator > maxAccumulator) _accumulator = maxAccumulator;
@@ -174,6 +304,23 @@ class PoolGame extends FlameGame {
       _advance();
       _accumulator -= PoolSimulation.fixedDt;
     }
+  }
+
+  void _advanceStrike(double dt) {
+    if (!_striking) return;
+    _strikeProgress += dt / _strikeDuration;
+    if (_strikeProgress < 1) return;
+    _striking = false;
+    final shot = _aim;
+    _aim = null;
+    if (shot != null) shoot(shot);
+  }
+
+  void _advanceResync(double dt) {
+    final left = _resyncIn;
+    if (left == null) return;
+    _resyncIn = left > dt ? left - dt : null;
+    if (_resyncIn == null) _publishJump();
   }
 
   void _advance() {
@@ -193,6 +340,11 @@ class PoolGame extends FlameGame {
 
   void _publish() => onAuthoritativeState?.call(_lastSnapshot);
 
+  void _publishJump() {
+    onDiscontinuity?.call();
+    _publish();
+  }
+
   void _resolveShot() {
     _settling = false;
     final after = _lastSnapshot;
@@ -206,9 +358,12 @@ class PoolGame extends FlameGame {
         railContacted: _sim.railContacted,
       ),
     );
-    if (cuePocketed && !_rules.state.isGameOver) {
-      _sim.respawnCue();
-      _lastSnapshot = _sim.snapshot(); // reflect the respawned cue ball
+    if (!_rules.state.isGameOver) {
+      _sim
+        ..respawnCue()
+        // Only an 8-ball that dropped on the break leaves the game going.
+        ..respotEight();
+      _lastSnapshot = _sim.snapshot();
     }
     stateNotifier.value = _rules.state;
   }
@@ -221,63 +376,16 @@ class PoolGame extends FlameGame {
   @override
   void render(Canvas canvas) {
     super.render(canvas);
-    final scale = _scale();
-    final origin = Offset(size.x / 2, size.y / 2);
-    _paintTable(canvas, origin, scale);
-    _paintBalls(canvas, origin, scale);
+    final placing = _placing;
+    PoolPainter(canvas, viewport)
+      ..paintTable()
+      ..paintBalls(
+        placing == null
+            ? _lastSnapshot
+            : _lastSnapshot.withCueAt(placing.$1, placing.$2),
+      )
+      ..paintAim(_lastSnapshot, _aim, strikeProgress: _strikeProgressShown);
   }
 
-  double _scale() {
-    const margin = 24.0;
-    final sx = (size.x - margin) / (2 * PoolSimulation.halfWidth);
-    final sy = (size.y - margin) / (2 * PoolSimulation.halfHeight);
-    return sx < sy ? sx : sy;
-  }
-
-  Offset _toScreen(double x, double y, Offset origin, double scale) =>
-      Offset(origin.dx + x * scale, origin.dy - y * scale);
-
-  void _paintTable(Canvas canvas, Offset origin, double scale) {
-    final topLeft = _toScreen(
-      -PoolSimulation.halfWidth,
-      PoolSimulation.halfHeight,
-      origin,
-      scale,
-    );
-    final bottomRight = _toScreen(
-      PoolSimulation.halfWidth,
-      -PoolSimulation.halfHeight,
-      origin,
-      scale,
-    );
-    canvas.drawRect(
-      Rect.fromPoints(topLeft, bottomRight),
-      Paint()..color = const Color(0xFF14552B),
-    );
-    final pocketPaint = Paint()..color = const Color(0xFF06210F);
-    for (final pocket in PoolSimulation.pocketCenters) {
-      canvas.drawCircle(
-        _toScreen(pocket.$1, pocket.$2, origin, scale),
-        PoolSimulation.pocketRadius * scale,
-        pocketPaint,
-      );
-    }
-  }
-
-  void _paintBalls(Canvas canvas, Offset origin, double scale) {
-    for (final ball in _lastSnapshot.balls) {
-      if (ball.pocketed) continue;
-      canvas.drawCircle(
-        _toScreen(ball.x, ball.y, origin, scale),
-        PoolSimulation.ballRadius * scale,
-        Paint()..color = _ballColor(ball.id),
-      );
-    }
-  }
-
-  Color _ballColor(int id) {
-    if (id == 0) return Colors.white;
-    if (id == PoolRulesEngine.eightBall) return Colors.black;
-    return id.isEven ? Colors.amber : Colors.redAccent;
-  }
+  double get _strikeProgressShown => _striking ? _strikeProgress : 0;
 }

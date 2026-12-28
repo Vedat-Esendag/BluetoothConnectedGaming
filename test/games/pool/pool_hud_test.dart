@@ -47,5 +47,71 @@ void main() {
       await tester.tap(find.text('Rematch'));
       expect(rematched, isTrue);
     });
+
+    Future<void> show(
+      WidgetTester tester,
+      PoolGameState state, {
+      PoolPlayer? localSeat,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PoolHud(
+            state: state,
+            onRematch: () {},
+            localSeat: localSeat,
+            hostName: 'Vedat',
+            guestName: 'Sam',
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('tells both players what the foul was', (tester) async {
+      const state = PoolGameState(
+        currentPlayer: PoolPlayer.two,
+        lastFoul: PoolFoul.wrongBallFirst,
+        ballInHand: true,
+      );
+
+      await show(tester, state, localSeat: PoolPlayer.one);
+      expect(find.text('Foul: You hit the wrong ball first.'), findsOneWidget);
+
+      await show(tester, state, localSeat: PoolPlayer.two);
+      expect(
+        find.text(
+          'Foul: Vedat hit the wrong ball first. '
+          'Drag the cue ball to move it.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('tells each player which balls are theirs', (tester) async {
+      const state = PoolGameState(
+        currentPlayer: PoolPlayer.one,
+        groups: <PoolPlayer, BallGroup>{
+          PoolPlayer.one: BallGroup.solids,
+          PoolPlayer.two: BallGroup.stripes,
+        },
+        pocketed: <int>{1, 2, 3, 4, 5, 6, 7, 9},
+      );
+
+      await show(tester, state, localSeat: PoolPlayer.one);
+      expect(find.text('You: on the 8-ball'), findsOneWidget);
+
+      await show(tester, state, localSeat: PoolPlayer.two);
+      expect(find.text('You: stripes, 6 left'), findsOneWidget);
+    });
+
+    testWidgets('says why a game was lost', (tester) async {
+      await show(
+        tester,
+        const PoolGameState(
+          currentPlayer: PoolPlayer.one,
+          winner: PoolPlayer.two,
+        ),
+      );
+      expect(find.text('Vedat potted the 8-ball too early.'), findsOneWidget);
+    });
   });
 }

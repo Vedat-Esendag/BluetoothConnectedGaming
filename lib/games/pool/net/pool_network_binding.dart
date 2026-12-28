@@ -5,18 +5,18 @@ import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_net_codec.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_request.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
-import 'package:bluetooth_connected_gaming/games/pool/shot_command.dart';
 import 'package:flutter/foundation.dart';
 
 /// Connects a [PoolGame] to a live [GameSession] (#14, #20, #21).
 ///
 /// This is the only place Pool knows a network exists. The host publishes its
-/// authoritative snapshots and applies the shots it is sent; the client renders
-/// what arrives and sends its shots up. Neither side's game logic changes shape
-/// — the binding just moves the two callbacks `PoolGame` already exposes onto
-/// the transport.
+/// authoritative snapshots and applies the requests it is sent; the client
+/// renders what arrives and sends its requests up. Neither side's game logic
+/// changes shape — the binding just moves the callbacks `PoolGame` already
+/// exposes onto the transport.
 ///
 /// **Broadcast cadence.** The simulation steps at 60 Hz, but a `state` frame is
 /// a few hundred bytes and a BLE link at an unnegotiated MTU moves roughly 20
@@ -44,9 +44,9 @@ class PoolNetworkBinding {
     if (_session.isHost) {
       _game
         ..onAuthoritativeState = _onHostState
-        ..onGameReset = () => _forceNextBroadcast = true;
+        ..onDiscontinuity = () => _forceNextBroadcast = true;
     } else {
-      _game.onShotRequested = _onClientShot;
+      _game.onRequest = _onClientRequest;
     }
   }
 
@@ -64,6 +64,7 @@ class PoolNetworkBinding {
 
   DateTime? _lastBroadcast;
   PoolGameState? _lastBroadcastState;
+  bool? _lastBroadcastMoving;
   bool _forceNextBroadcast = false;
 
   /// Live link state, so the game can show the connection-lost overlay (#28).
@@ -75,16 +76,20 @@ class PoolNetworkBinding {
 
   void _onHostState(PoolSnapshot snapshot) {
     final gameState = _game.gameState;
+    final moving = _game.isMoving;
     final now = DateTime.now();
     final last = _lastBroadcast;
     final interval = Duration(microseconds: 1000000 ~/ broadcastHz);
 
-    // Turn and winner changes are the frames that must not be dropped: they
-    // are what hand control to the other device. A rematch is forced through
-    // explicitly rather than relying on the rules state to have changed — a
-    // reset from an unplayed table produces the same state it started from,
-    // and the client would sit on a stale rack until the next tick.
-    final mustSend = _forceNextBroadcast || gameState != _lastBroadcastState;
+    // Rules changes, and the table starting or stopping, are the frames that
+    // must not be dropped: they are what hand control to the other device. A
+    // jump — a rematch, a placed cue ball, a refused request — is forced
+    // through explicitly, because the rules state may be identical before and
+    // after it.
+    final mustSend =
+        _forceNextBroadcast ||
+        gameState != _lastBroadcastState ||
+        moving != _lastBroadcastMoving;
     _forceNextBroadcast = false;
     if (!mustSend && last != null && now.difference(last) < interval) {
       return;
@@ -92,22 +97,28 @@ class PoolNetworkBinding {
 
     _lastBroadcast = now;
     _lastBroadcastState = gameState;
-    unawaited(_send(MessageType.state, encodePoolState(snapshot, gameState)));
+    _lastBroadcastMoving = moving;
+    unawaited(
+      _send(
+        MessageType.state,
+        encodePoolState(snapshot, gameState, moving: moving),
+      ),
+    );
   }
 
-  void _onClientShot(ShotCommand shot) =>
-      unawaited(_send(MessageType.input, encodeShot(shot)));
+  void _onClientRequest(PoolRequest request) =>
+      unawaited(_send(MessageType.input, encodePoolRequest(request)));
 
   void _onMessage(PeerMessage message) {
     if (_session.isHost) {
       if (message.type != MessageType.input.wire) return;
-      final shot = decodeShot(message.payload);
-      if (shot == null) {
+      final request = decodePoolRequest(message.payload);
+      if (request == null) {
         _rejected++;
         return;
       }
-      // The host re-checks turn ownership before this reaches the simulation.
-      _game.applyRemoteShot(shot);
+      // The game re-checks that the request is allowed before acting on it.
+      _game.applyRemoteRequest(request);
       return;
     }
 
@@ -119,7 +130,11 @@ class PoolNetworkBinding {
       _rejected++;
       return;
     }
-    _game.applyRemoteState(state.snapshot, state.gameState);
+    _game.applyRemoteState(
+      state.snapshot,
+      state.gameState,
+      moving: state.moving,
+    );
   }
 
   Future<void> _send(MessageType type, Map<String, Object?> payload) async {
@@ -139,8 +154,8 @@ class PoolNetworkBinding {
   Future<void> dispose() async {
     _game
       ..onAuthoritativeState = null
-      ..onShotRequested = null
-      ..onGameReset = null;
+      ..onRequest = null
+      ..onDiscontinuity = null;
     await _incomingSub?.cancel();
     await _connectionSub?.cancel();
     _connectionNotifier.dispose();

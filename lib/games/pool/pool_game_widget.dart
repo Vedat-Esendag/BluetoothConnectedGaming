@@ -6,8 +6,11 @@ import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_hud.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_input.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_tip_control.dart';
+import 'package:bluetooth_connected_gaming/shell/theme/nearplay_tokens.dart';
 import 'package:bluetooth_connected_gaming/shell/widgets/connection_overlay.dart';
 import 'package:flame/game.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 /// The playable Pool widget: the Flame board, slingshot drag input, and the
@@ -32,7 +35,8 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
   PoolNetworkBinding? _binding;
 
   Offset _dragStart = Offset.zero;
-  Offset _dragDelta = Offset.zero;
+  bool _isPlacing = false;
+  Offset _tip = Offset.zero;
 
   PoolMode get _mode {
     final session = widget.session;
@@ -56,10 +60,36 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
     super.dispose();
   }
 
-  /// Only the host may restart: it owns the simulation, and its next broadcast
-  /// is what resets the client's table.
-  VoidCallback? get _onRematch =>
-      _mode == PoolMode.client ? null : _game.resetGame;
+  void _onPanStart(DragStartDetails details) {
+    _dragStart = details.localPosition;
+    final (x, y) = _game.viewport.toTable(details.localPosition);
+    _isPlacing = _game.startPlacing(x, y);
+  }
+
+  void _onPanUpdate(DragUpdateDetails details, double maxDrag) {
+    if (_isPlacing) {
+      final (x, y) = _game.viewport.toTable(details.localPosition);
+      _game.movePlacing(x, y);
+      return;
+    }
+    _game.aim = shotFromDrag(
+      details.localPosition - _dragStart,
+      viewport: _game.viewport,
+      maxDragDistance: maxDrag,
+    )?.struckAt(side: _tip.dx, height: _tip.dy);
+  }
+
+  void _onPanEnd(DragEndDetails _) {
+    if (_isPlacing) {
+      _game.endPlacing();
+      return;
+    }
+    // Taken from the control again: the tip may have moved since the last drag.
+    _game
+      ..aim = _game.aim?.struckAt(side: _tip.dx, height: _tip.dy)
+      ..strike();
+    if (_game.aim != null) setState(() => _tip = Offset.zero);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -69,21 +99,25 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
         final maxDrag = constraints.biggest.shortestSide * 0.4;
         return Stack(
           children: <Widget>[
-            GestureDetector(
-              onPanStart: (details) => _dragStart = details.localPosition,
-              onPanUpdate: (details) =>
-                  _dragDelta = details.localPosition - _dragStart,
-              onPanEnd: (_) {
-                _game.shoot(shotFromDrag(_dragDelta, maxDragDistance: maxDrag));
-                _dragDelta = Offset.zero;
-              },
-              child: GameWidget(game: _game),
+            Listener(
+              // A drag the system interrupts, by a call say, still ends in
+              // onPanEnd. Dropping the shot first keeps it from being played.
+              onPointerCancel: (_) => _game.cancelGesture(),
+              child: GestureDetector(
+                // Measure from where the finger landed, not from where the drag
+                // was recognised, so the cue ball can be picked up precisely.
+                dragStartBehavior: DragStartBehavior.down,
+                onPanStart: _onPanStart,
+                onPanUpdate: (details) => _onPanUpdate(details, maxDrag),
+                onPanEnd: _onPanEnd,
+                child: GameWidget(game: _game),
+              ),
             ),
             ValueListenableBuilder<PoolGameState>(
               valueListenable: _game.stateNotifier,
               builder: (context, state, _) => PoolHud(
                 state: state,
-                onRematch: _onRematch,
+                onRematch: _game.rematch,
                 localSeat: _mode == PoolMode.local ? null : _game.localSeat,
                 hostName: session?.isHost ?? true
                     ? session?.localPlayerName ?? 'Player 1'
@@ -91,6 +125,16 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
                 guestName: session?.isHost ?? true
                     ? session?.remotePlayerName ?? 'Player 2'
                     : session?.localPlayerName ?? 'Player 2',
+              ),
+            ),
+            Align(
+              alignment: Alignment.bottomRight,
+              child: SafeArea(
+                minimum: const EdgeInsets.all(NearPlaySpacing.lg),
+                child: PoolTipControl(
+                  tip: _tip,
+                  onChanged: (tip) => setState(() => _tip = tip),
+                ),
               ),
             ),
           ],

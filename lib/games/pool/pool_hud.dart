@@ -20,9 +20,8 @@ class PoolHud extends StatelessWidget {
   /// Whose turn it is, and whether anyone has won.
   final PoolGameState state;
 
-  /// Restart the match. Null when this device may not restart — on a client,
-  /// the host owns the simulation and its next broadcast is the reset.
-  final VoidCallback? onRematch;
+  /// Start the next game.
+  final VoidCallback onRematch;
 
   /// Which seat this device plays, or null in local pass-and-play where one
   /// device plays both.
@@ -52,6 +51,7 @@ class PoolHud extends StatelessWidget {
     if (state.isGameOver) {
       return _WinnerCard(
         title: _winnerTitle,
+        reason: _endReason,
         onRematch: onRematch,
       );
     }
@@ -61,11 +61,65 @@ class PoolHud extends StatelessWidget {
         child: IgnorePointer(
           child: Padding(
             padding: const EdgeInsets.all(NearPlaySpacing.lg),
-            child: Chip(label: Text(_turnLabel)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Chip(label: Text(_turnLabel)),
+                for (final line in <String?>[_foulLine, _groupLine])
+                  if (line != null)
+                    Text(
+                      line,
+                      style: NearPlayText.body,
+                      textAlign: TextAlign.center,
+                    ),
+              ],
+            ),
           ),
         ),
       ),
     );
+  }
+
+  /// Names [player] as the reader should see them.
+  String _subject(PoolPlayer player) =>
+      player == localSeat ? 'You' : _name(player);
+
+  /// What the last shot did wrong, and what that gives the player to shoot.
+  String? get _foulLine {
+    final foul = state.lastFoul;
+    if (foul == null) return null;
+    final offender = _subject(state.currentPlayer.other);
+    final what = switch (foul) {
+      PoolFoul.scratch => '$offender potted the cue ball.',
+      PoolFoul.noContact => '$offender hit nothing.',
+      PoolFoul.wrongBallFirst => '$offender hit the wrong ball first.',
+      PoolFoul.noRail => 'No ball reached a cushion.',
+    };
+    return state.currentPlayer.other == localSeat
+        ? 'Foul: $what'
+        : 'Foul: $what Drag the cue ball to move it.';
+  }
+
+  /// Which balls the player to shoot is on, or this device's own player in a
+  /// two-device match.
+  String? get _groupLine {
+    final player = localSeat ?? state.currentPlayer;
+    final remaining = state.remainingFor(player);
+    if (remaining == null) return null;
+    if (remaining.first == PoolRulesEngine.eightBall) {
+      return '${_subject(player)}: on the 8-ball';
+    }
+    final group = state.groupFor(player)!.name;
+    return '${_subject(player)}: $group, ${remaining.length} left';
+  }
+
+  /// Why the game ended, when it was not a clean win.
+  String? get _endReason {
+    final shooter = state.currentPlayer;
+    if (state.winner == shooter) return null;
+    return state.lastFoul == null
+        ? '${_subject(shooter)} potted the 8-ball too early.'
+        : '${_subject(shooter)} potted the 8-ball on a foul.';
   }
 
   String get _winnerTitle {
@@ -77,10 +131,15 @@ class PoolHud extends StatelessWidget {
 }
 
 class _WinnerCard extends StatelessWidget {
-  const _WinnerCard({required this.title, required this.onRematch});
+  const _WinnerCard({
+    required this.title,
+    required this.reason,
+    required this.onRematch,
+  });
 
   final String title;
-  final VoidCallback? onRematch;
+  final String? reason;
+  final VoidCallback onRematch;
 
   @override
   Widget build(BuildContext context) {
@@ -92,18 +151,17 @@ class _WinnerCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(title, style: NearPlayText.display),
-              const SizedBox(height: NearPlaySpacing.lg),
-              if (onRematch != null)
-                FilledButton(
-                  onPressed: onRematch,
-                  child: const Text('Rematch'),
-                )
-              else
-                const Text(
-                  'Waiting for the host to start a rematch…',
+              if (reason case final reason?)
+                Text(
+                  reason,
                   style: NearPlayText.body,
                   textAlign: TextAlign.center,
                 ),
+              const SizedBox(height: NearPlaySpacing.lg),
+              FilledButton(
+                onPressed: onRematch,
+                child: const Text('Rematch'),
+              ),
             ],
           ),
         ),

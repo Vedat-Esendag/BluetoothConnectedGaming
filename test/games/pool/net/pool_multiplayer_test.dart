@@ -3,6 +3,8 @@ import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transp
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_net_codec.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_network_binding.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_request.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_simulation.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
@@ -87,7 +89,7 @@ void main() {
       expect(clientBalls, hasLength(hostBalls.length));
       // The client has moved off the opening rack, so it is rendering frames
       // the host sent rather than its own idle table.
-      expect(clientBalls.first.x, isNot(equals(PoolSimulation.halfWidth / -2)));
+      expect(clientBalls.first.x, isNot(equals(PoolTable.halfWidth / -2)));
       // It is at most one broadcast interval behind, so positions agree to
       // within the distance a ball travels in that time.
       for (var i = 0; i < hostBalls.length; i++) {
@@ -146,11 +148,118 @@ void main() {
       expect(hostGame.gameState.currentPlayer, PoolPlayer.one);
       final before = hostGame.snapshot;
 
-      hostGame.applyRemoteShot(const ShotCommand(angle: 1, power: 1));
+      hostGame.applyRemoteRequest(
+        const ShotRequest(ShotCommand(angle: 1, power: 1)),
+      );
       _tick(<PoolGame>[hostGame], frames: 5);
 
       expect(hostGame.snapshot, before);
     });
+
+    /// The host taps the cue ball a little way, which is a foul: it hits
+    /// nothing, and hands the joiner ball in hand.
+    Future<void> hostFouls() async {
+      hostGame.shoot(const ShotCommand(angle: 0.4, power: 0.05));
+      _tick(<PoolGame>[hostGame], frames: 600);
+      await pumpEventQueue();
+    }
+
+    Future<void> settle() async {
+      await pumpEventQueue();
+      _tick(<PoolGame>[hostGame, clientGame], frames: 20);
+      await pumpEventQueue();
+    }
+
+    test('the joiner learns of the foul and may place the cue ball', () async {
+      await hostFouls();
+      expect(clientGame.gameState.lastFoul, PoolFoul.noContact);
+      expect(clientGame.canPlaceCue, isTrue);
+      expect(hostGame.canPlaceCue, isFalse);
+
+      final cue = clientGame.snapshot.balls.first;
+      expect(clientGame.startPlacing(cue.x, cue.y), isTrue);
+      clientGame
+        ..movePlacing(-7, 3)
+        ..endPlacing();
+      await settle();
+
+      expect(hostGame.snapshot.balls.first.x, closeTo(-7, 0.001));
+      expect(hostGame.snapshot.balls.first.y, closeTo(3, 0.001));
+      expect(clientGame.snapshot.balls.first.x, closeTo(-7, 0.001));
+      expect(clientGame.canShoot, isTrue);
+    });
+
+    test('a carried cue ball stops at the last clear spot', () async {
+      await hostFouls();
+      final cue = clientGame.snapshot.balls.first;
+      final apex = clientGame.snapshot.balls[1];
+      clientGame
+        ..startPlacing(cue.x, cue.y)
+        ..movePlacing(2, 0)
+        ..movePlacing(apex.x, apex.y)
+        ..endPlacing();
+      expect(clientGame.snapshot.balls.first.x, 2);
+    });
+
+    test('the cue ball cannot be placed without ball in hand', () async {
+      final before = hostGame.snapshot;
+      final cue = before.balls.first;
+      expect(hostGame.startPlacing(cue.x, cue.y), isFalse);
+
+      hostGame.applyRemoteRequest(const PlaceCueRequest(-7, 3));
+      expect(hostGame.snapshot, before);
+    });
+
+    test('a refused shot gives the joiner their controls back', () async {
+      await hostFouls();
+      // Weaker than anything the joiner's own controls can produce.
+      clientGame.shoot(const ShotCommand(angle: 0, power: 0));
+      expect(clientGame.canShoot, isFalse, reason: 'waiting for the host');
+
+      await settle();
+      expect(clientGame.canShoot, isTrue);
+      expect(clientGame.gameState.currentPlayer, PoolPlayer.two);
+    });
+
+    test('nobody may shoot while balls are rolling', () async {
+      await hostFouls();
+      clientGame.shoot(const ShotCommand(angle: 0, power: 0.8));
+      await settle();
+      expect(clientGame.isMoving, isTrue);
+      expect(clientGame.canShoot, isFalse);
+    });
+
+    test('flooding requests does not flood the joiner with frames', () async {
+      await hostFouls();
+      var frames = 0;
+      final sub = clientTransport.incoming.listen((_) => frames++);
+      for (var i = 0; i < 200; i++) {
+        hostGame.applyRemoteRequest(const PlaceCueRequest(-7, 3));
+      }
+      await settle();
+      expect(frames, lessThan(5));
+      await sub.cancel();
+    });
+
+    test(
+      'either player may start the next game, and the break swaps',
+      () async {
+        // Rematch requests before the game is over are ignored.
+        final before = hostGame.snapshot;
+        hostGame.applyRemoteRequest(const RematchRequest());
+        expect(hostGame.snapshot, before);
+
+        final over = PoolRulesEngine()
+          ..applyShot(const ShotOutcome(firstBallStruck: 1))
+          ..applyShot(
+            const ShotOutcome(firstBallStruck: 1, pocketed: <int>{8}),
+          );
+        final finished = PoolGame(mode: PoolMode.host, rules: over)
+          ..applyRemoteRequest(const RematchRequest());
+        expect(finished.gameState.isGameOver, isFalse);
+        expect(finished.gameState.currentPlayer, PoolPlayer.two);
+      },
+    );
 
     test(
       'the host broadcasts at its configured rate, not every step',
@@ -206,7 +315,9 @@ void main() {
       final snapshot = openingSnapshot();
       const gameState = PoolGameState(currentPlayer: PoolPlayer.two);
 
-      final decoded = decodePoolState(encodePoolState(snapshot, gameState));
+      final decoded = decodePoolState(
+        encodePoolState(snapshot, gameState, moving: false),
+      );
 
       expect(decoded, isNotNull);
       expect(decoded!.gameState, gameState);
@@ -225,7 +336,7 @@ void main() {
         winner: PoolPlayer.two,
       );
       final decoded = decodePoolState(
-        encodePoolState(openingSnapshot(), gameState),
+        encodePoolState(openingSnapshot(), gameState, moving: false),
       );
       expect(decoded!.gameState.winner, PoolPlayer.two);
     });
@@ -236,6 +347,7 @@ void main() {
         const PoolGameState(
           currentPlayer: PoolPlayer.one,
         ),
+        moving: false,
       );
 
       test('with the wrong number of coordinates', () {
@@ -288,36 +400,116 @@ void main() {
         );
       });
 
+      test('with a group, foul or flag that does not exist', () {
+        for (final key in <String>[
+          PoolWireKeys.hostGroup,
+          PoolWireKeys.foul,
+          PoolWireKeys.ballInHand,
+          PoolWireKeys.moving,
+        ]) {
+          for (final bad in <Object?>[99, -1, 'yes', null]) {
+            expect(
+              decodePoolState(validPayload()..[key] = bad),
+              isNull,
+              reason: '$key: $bad',
+            );
+          }
+        }
+      });
+
       test('that is missing entirely', () {
         expect(decodePoolState(const <String, Object?>{}), isNull);
       });
     });
 
-    group('shot input', () {
-      test('round-trips', () {
-        const shot = ShotCommand(angle: 1.25, power: 0.5);
-        final decoded = decodeShot(encodeShot(shot));
-        expect(decoded!.angle, closeTo(1.25, 0.001));
-        expect(decoded.power, closeTo(0.5, 0.001));
+    test('round-trips groups, foul, ball in hand and movement', () {
+      const gameState = PoolGameState(
+        currentPlayer: PoolPlayer.two,
+        groups: <PoolPlayer, BallGroup>{
+          PoolPlayer.one: BallGroup.stripes,
+          PoolPlayer.two: BallGroup.solids,
+        },
+        lastFoul: PoolFoul.noRail,
+        ballInHand: true,
+      );
+      final decoded = decodePoolState(
+        encodePoolState(openingSnapshot(), gameState, moving: true),
+      )!;
+      expect(decoded.gameState, gameState);
+      expect(decoded.moving, isTrue);
+    });
+
+    group('requests', () {
+      test('a shot round-trips', () {
+        const shot = ShotCommand(
+          angle: 1.25,
+          power: 0.5,
+          side: -0.5,
+          height: 0.75,
+        );
+        final decoded = decodePoolRequest(
+          encodePoolRequest(const ShotRequest(shot)),
+        );
+        expect((decoded! as ShotRequest).shot, shot);
       });
 
-      test('clamps an out-of-range power rather than refusing it', () {
-        final decoded = decodeShot(<String, Object?>{
-          PoolWireKeys.angle: 0.0,
-          PoolWireKeys.power: 40.0,
-        });
-        expect(decoded!.power, 1.0);
+      test('a placement and a rematch round-trip', () {
+        final placed = decodePoolRequest(
+          encodePoolRequest(const PlaceCueRequest(-3.5, 2)),
+        );
+        expect((placed! as PlaceCueRequest).x, -3.5);
+        expect((placed as PlaceCueRequest).y, 2);
+        expect(
+          decodePoolRequest(encodePoolRequest(const RematchRequest())),
+          isA<RematchRequest>(),
+        );
+      });
+
+      Map<String, Object?> validShot() => encodePoolRequest(
+        const ShotRequest(ShotCommand(angle: 0, power: 0.5)),
+      );
+
+      test('clamps an out-of-range shot rather than refusing it', () {
+        final decoded = decodePoolRequest(
+          validShot()
+            ..[PoolWireKeys.power] = 40.0
+            ..[PoolWireKeys.side] = -7,
+        );
+        final shot = (decoded! as ShotRequest).shot;
+        expect(shot.power, 1.0);
+        expect(shot.side, -1.0);
       });
 
       test('refuses a shot that would poison the physics world', () {
+        for (final key in <String>[
+          PoolWireKeys.angle,
+          PoolWireKeys.power,
+          PoolWireKeys.side,
+          PoolWireKeys.height,
+        ]) {
+          expect(
+            decodePoolRequest(validShot()..[key] = 'east'),
+            isNull,
+            reason: key,
+          );
+          expect(decodePoolRequest(validShot()..remove(key)), isNull);
+        }
+      });
+
+      test('refuses an unknown kind and a placement off the table', () {
+        expect(decodePoolRequest(const <String, Object?>{}), isNull);
         expect(
-          decodeShot(<String, Object?>{
-            PoolWireKeys.angle: 'east',
-            PoolWireKeys.power: 1.0,
+          decodePoolRequest(validShot()..[PoolWireKeys.kind] = 'cheat'),
+          isNull,
+        );
+        expect(
+          decodePoolRequest(<String, Object?>{
+            PoolWireKeys.kind: 'place',
+            PoolWireKeys.x: 500,
+            PoolWireKeys.y: 0,
           }),
           isNull,
         );
-        expect(decodeShot(const <String, Object?>{}), isNull);
       });
     });
   });
