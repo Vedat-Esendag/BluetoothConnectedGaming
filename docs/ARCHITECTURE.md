@@ -97,6 +97,10 @@ table is moving (plus every turn/winner change, which must not be dropped); the
 client sends shot inputs. The host re-checks turn ownership before applying a
 remote shot.
 
+For a game with secrets, the host sends each player only their own view. Land
+Grab is the example: a drawing stays on its phone until both players are locked
+in (ADR-0014).
+
 ## Security model
 There is no server. The boundary is the device. Inbound peer data crosses five
 gates before any game sees it:

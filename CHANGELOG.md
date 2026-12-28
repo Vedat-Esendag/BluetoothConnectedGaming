@@ -7,6 +7,10 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Land Grab, a secret map-drawing game for two phones. Both draw a loop around
+  treasure on the same map in 15 seconds, and treasure inside both loops goes to
+  the shorter one. No drawing leaves its phone until both are locked in
+  (ADR-0014).
 - Realistic Pool physics (ADR-0013): balls and table to the scale of a 7-foot
   bar table, balls that skid before they roll, follow, draw and side spin,
   cushions with their own bounce, and a break that opens the rack.
