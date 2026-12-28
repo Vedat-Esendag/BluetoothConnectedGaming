@@ -20,11 +20,13 @@ void main() {
   late LobbyController hosting;
   late LobbyController joining;
   late _RecordingScreen hostScreen;
+  late _RecordingScreen joinerScreen;
 
   void setUpPhones({String joinerPicks = 'pool'}) {
     clock = FakeAsync();
     phones = FakeIPhonePair();
     hostScreen = _RecordingScreen();
+    joinerScreen = _RecordingScreen();
     hosting = LobbyController(
       host: BluetoothLowEnergyHost(manager: phones.host),
       scanner: BluetoothLowEnergyScanner(manager: phones.joiner),
@@ -35,7 +37,7 @@ void main() {
       host: BluetoothLowEnergyHost(manager: phones.host),
       scanner: BluetoothLowEnergyScanner(manager: phones.joiner),
       gameId: joinerPicks,
-      screenAwake: _RecordingScreen(),
+      screenAwake: joinerScreen,
     );
   }
 
@@ -163,18 +165,79 @@ void main() {
     await elapse(const Duration(seconds: 13));
 
     expect(joining.state, isA<LobbyFailed>());
+    expect(phones.joiner.disconnects, 1, reason: 'or it could connect later');
+    expect(joinerScreen.calls.last, isFalse);
     await tearDownPhones();
   });
 
   test('players who picked different games are told, not connected', () async {
     setUpPhones(joinerPicks: 'coinflip');
     await tapThrough();
-    for (final lobby in <LobbyController>[hosting, joining]) {
-      expect(
-        (lobby.state as LobbyFailed).message,
-        contains('different game'),
-      );
-    }
+    expect(
+      (joining.state as LobbyFailed).message,
+      contains('different game'),
+    );
+    // The host keeps waiting for the friend who picks the right one.
+    expect(hosting.state, isA<LobbyHosting>());
+    expect(phones.host.advertisement?.name, 'Ada');
+    await tearDownPhones();
+  });
+
+  test('hosting again right after cancelling ends up on air', () async {
+    setUpPhones();
+    phones.host.startDelay = const Duration(milliseconds: 300);
+    tap(() => hosting.startHosting('Ada'));
+    await elapse(const Duration(milliseconds: 100));
+    tap(() => hosting.cancel());
+    tap(() => hosting.startHosting('Ada again'));
+    await elapse(const Duration(seconds: 1));
+
+    expect(hosting.state, isA<LobbyHosting>());
+    expect(phones.host.advertisement?.name, 'Ada again');
+
+    tap(() => hosting.cancel());
+    await elapse(const Duration(seconds: 1));
+    expect(phones.host.advertisement, isNull);
+    await tearDownPhones();
+  });
+
+  test('cancelling while the radio starts leaves nothing on air', () async {
+    setUpPhones();
+    phones.host.startDelay = const Duration(milliseconds: 300);
+    tap(() => hosting.startHosting('Ada'));
+    await elapse(const Duration(milliseconds: 100));
+    tap(() => hosting.cancel());
+    await elapse(const Duration(seconds: 1));
+
+    expect(hosting.state, isA<LobbyIdle>());
+    expect(phones.host.advertisement, isNull);
+    await tearDownPhones();
+  });
+
+  test('a join given up on never disturbs the next one', () async {
+    setUpPhones();
+    tap(() => hosting.startHosting('Ada'));
+    await elapse(const Duration(milliseconds: 100));
+    tap(() => joining.startScanning());
+    await elapse(const Duration(milliseconds: 100));
+    final found = (joining.state as LobbyScanning).hosts.single;
+    phones.inRange = false;
+    tap(() => joining.join(found, 'Grace'));
+    await elapse(const Duration(seconds: 1));
+    tap(() => joining.cancel());
+    await elapse(const Duration(seconds: 3));
+    expect(phones.joiner.disconnects, 1, reason: 'the pending dial is dropped');
+
+    phones.inRange = true;
+    tap(() => joining.join(found, 'Grace'));
+    // Past the moment the first attempt runs out of time.
+    await elapse(const Duration(seconds: 15));
+
+    expect(
+      sessionOf(joining).transport.state,
+      PeerConnectionState.connected,
+    );
+    expect(phones.joiner.disconnects, 1);
     await tearDownPhones();
   });
 

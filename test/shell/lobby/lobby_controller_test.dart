@@ -22,8 +22,14 @@ class _MockBleHost extends Mock implements BleHost {}
 class _FakeLauncher implements SessionLauncher {
   _FakeLauncher({this.failure});
 
-  final HandshakeFailure? failure;
+  HandshakeFailure? failure;
   PeerRole? launchedAs;
+
+  /// When set, launching waits for this.
+  Completer<void>? gate;
+
+  /// What the last session handed out runs on.
+  final _NullTransport transport = _NullTransport();
 
   @override
   Future<GameSession> launch({
@@ -34,10 +40,11 @@ class _FakeLauncher implements SessionLauncher {
     Duration handshakeTimeout = const Duration(seconds: 10),
   }) async {
     launchedAs = role;
+    await gate?.future;
     final reason = failure;
     if (reason != null) throw HandshakeException(reason);
     return GameSession(
-      transport: _NullTransport(),
+      transport: transport,
       role: role,
       localPlayerId: 'local-1',
       localPlayerName: localName,
@@ -51,8 +58,10 @@ class _NullTransport implements PeerTransport {
   Stream<PeerConnectionState> get connectionState =>
       const Stream<PeerConnectionState>.empty();
 
+  bool disconnected = false;
+
   @override
-  Future<void> disconnect() async {}
+  Future<void> disconnect() async => disconnected = true;
 
   @override
   Stream<PeerMessage> get incoming => const Stream<PeerMessage>.empty();
@@ -67,7 +76,11 @@ class _NullTransport implements PeerTransport {
   PeerConnectionState get state => PeerConnectionState.connected;
 }
 
+const DiscoveredHost _vedat = DiscoveredHost(id: 'a', name: 'Vedat', rssi: -40);
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _MockBleScanner scanner;
   late _MockBleHost host;
   late StreamController<PeerConnection> hostConnections;
@@ -83,6 +96,7 @@ void main() {
       () => scanner.ensureReady(),
     ).thenAnswer((_) async => BleReadiness.ready);
     when(scanner.stopScan).thenAnswer((_) async {});
+    when(scanner.abandonConnect).thenAnswer((_) async {});
     when(
       () => scanner.scan(timeout: any(named: 'timeout')),
     ).thenAnswer((_) => const Stream<DiscoveredHost>.empty());
@@ -179,21 +193,22 @@ void main() {
       verify(host.stopAccepting).called(1);
     });
 
-    test('a failed handshake surfaces as a readable message', () async {
-      final controller = build(
-        launcher: _FakeLauncher(failure: HandshakeFailure.roleConflict),
-      );
+    test('a joiner that fails the handshake does not end hosting', () async {
+      final launcher = _FakeLauncher(failure: HandshakeFailure.timedOut);
+      final controller = build(launcher: launcher);
       await controller.startHosting('Vedat');
 
-      final (connection, _) = LoopbackPeerConnection.pair();
-      hostConnections.add(connection);
+      hostConnections.add(LoopbackPeerConnection.pair().$1);
       await pumpEventQueue();
 
-      expect(controller.state, isA<LobbyFailed>());
-      expect(
-        (controller.state as LobbyFailed).message,
-        contains('You both tapped Host'),
-      );
+      expect((controller.state as LobbyHosting).displayName, 'Vedat');
+      verify(() => host.startAdvertising('Vedat')).called(2);
+
+      // The friend being waited for still gets in.
+      launcher.failure = null;
+      hostConnections.add(LoopbackPeerConnection.pair().$1);
+      await pumpEventQueue();
+      expect(controller.state, isA<LobbyReady>());
     });
 
     test('advertising that the platform refuses is explained', () async {
@@ -284,6 +299,22 @@ void main() {
       verify(scanner.stopScan).called(greaterThanOrEqualTo(1));
     });
 
+    test('a failed handshake surfaces as a readable message', () async {
+      when(
+        () => scanner.connect('a'),
+      ).thenAnswer((_) async => LoopbackPeerConnection.pair().$1);
+      final controller = build(
+        launcher: _FakeLauncher(failure: HandshakeFailure.gameMismatch),
+      );
+
+      await controller.join(_vedat, 'Sam');
+
+      expect(
+        (controller.state as LobbyFailed).message,
+        contains('different game'),
+      );
+    });
+
     test('a refused connection is explained', () async {
       when(() => scanner.connect('a')).thenThrow(
         const BleException(JoinFailureReason.connectionRefused),
@@ -316,6 +347,93 @@ void main() {
         (controller.state as LobbyFailed).message,
         contains("isn't hosting NearPlay"),
       );
+    });
+  });
+
+  // Every wait in the flow is a moment the player can leave in.
+  group('cancelling', () {
+    test('while permission is being asked never goes on air', () async {
+      final asked = Completer<BleReadiness>();
+      when(() => host.ensureReady()).thenAnswer((_) => asked.future);
+      final controller = build();
+      final hosting = controller.startHosting('Vedat');
+
+      await controller.cancel();
+      asked.complete(BleReadiness.ready);
+      await hosting;
+
+      expect(controller.state, isA<LobbyIdle>());
+      verifyNever(() => host.startAdvertising(any()));
+    });
+
+    test('beats a joiner that arrives at the same moment', () async {
+      final stopped = Completer<void>();
+      when(scanner.stopScan).thenAnswer((_) => stopped.future);
+      final controller = build();
+      await controller.startHosting('Vedat');
+
+      final cancelling = controller.cancel();
+      await pumpEventQueue();
+      hostConnections.add(LoopbackPeerConnection.pair().$1);
+      await pumpEventQueue();
+      stopped.complete();
+      await cancelling;
+      await pumpEventQueue();
+
+      expect(controller.state, isA<LobbyIdle>());
+    });
+
+    test('just after a joiner arrives turns them away', () async {
+      final refusing = Completer<void>();
+      when(host.stopAccepting).thenAnswer((_) => refusing.future);
+      final launcher = _FakeLauncher();
+      final controller = build(launcher: launcher);
+      await controller.startHosting('Vedat');
+      final (link, _) = LoopbackPeerConnection.pair();
+      hostConnections.add(link);
+      await pumpEventQueue();
+
+      await controller.cancel();
+      refusing.complete();
+      await pumpEventQueue();
+
+      expect(controller.state, isA<LobbyIdle>());
+      expect(launcher.launchedAs, isNull);
+      expect(link.state, PeerConnectionState.disconnected);
+    });
+
+    test('while dialling drops the link when it comes up', () async {
+      final dialled = Completer<PeerConnection>();
+      when(() => scanner.connect('a')).thenAnswer((_) => dialled.future);
+      final controller = build();
+      final joining = controller.join(_vedat, 'Sam');
+      await pumpEventQueue();
+
+      await controller.cancel();
+      verify(scanner.abandonConnect).called(1);
+      final (link, _) = LoopbackPeerConnection.pair();
+      dialled.complete(link);
+      await joining;
+
+      expect(controller.state, isA<LobbyIdle>());
+      expect(link.state, PeerConnectionState.disconnected);
+    });
+
+    test('during the handshake closes the link and the session', () async {
+      final (link, _) = LoopbackPeerConnection.pair();
+      when(() => scanner.connect('a')).thenAnswer((_) async => link);
+      final launcher = _FakeLauncher()..gate = Completer<void>();
+      final controller = build(launcher: launcher);
+      final joining = controller.join(_vedat, 'Sam');
+      await pumpEventQueue();
+
+      await controller.cancel();
+      expect(link.state, PeerConnectionState.disconnected);
+      launcher.gate!.complete();
+      await joining;
+
+      expect(controller.state, isA<LobbyIdle>());
+      expect(launcher.transport.disconnected, isTrue);
     });
   });
 

@@ -103,4 +103,10 @@ abstract class BleScanner {
   /// can flow in both directions. Throws a [BleException] (e.g.
   /// [JoinFailureReason.characteristicDiscoveryFailed]) on failure.
   Future<PeerConnection> connect(String deviceId);
+
+  /// Give up on whatever [connect] is doing or has made, dropping its link.
+  ///
+  /// A pending [connect] may still complete with an error, but will not touch
+  /// the radio again, so it cannot disturb a later attempt on the same host.
+  Future<void> abandonConnect();
 }

@@ -95,9 +95,14 @@ class FakeHostRadio extends Fake implements PeripheralManager {
   @override
   Future<void> removeAllServices() async => _published = null;
 
+  /// How long going on air takes.
+  Duration startDelay = Duration.zero;
+
   @override
-  Future<void> startAdvertising(Advertisement advertisement) async =>
-      this.advertisement = advertisement;
+  Future<void> startAdvertising(Advertisement advertisement) async {
+    if (startDelay > Duration.zero) await Future<void>.delayed(startDelay);
+    this.advertisement = advertisement;
+  }
 
   @override
   Future<void> stopAdvertising() async => advertisement = null;
@@ -207,8 +212,12 @@ class FakeJoinerRadio extends Fake implements CentralManager {
     return Future<void>.value();
   }
 
+  /// How often a disconnect was asked for.
+  int disconnects = 0;
+
   @override
   Future<void> disconnect(Peripheral peripheral) {
+    disconnects++;
     if (!_pair.inRange || !_pair._connected) return Completer<void>().future;
     _pair
       .._connected = false

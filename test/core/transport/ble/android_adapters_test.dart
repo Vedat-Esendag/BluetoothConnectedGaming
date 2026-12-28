@@ -21,6 +21,8 @@ import '../../../support/peer_frames.dart';
 import '../../../support/plugin_native_side.dart';
 
 const String _peerAddress = '7A:BB:CC:DD:EE:01';
+const String _earlyStranger = '7A:BB:CC:DD:EE:02';
+const String _lateStranger = '7A:BB:CC:DD:EE:03';
 
 /// Runs the real adapters and lobby against the plugin's real Android classes.
 void main() {
@@ -35,6 +37,9 @@ void main() {
   final connectedTo = <Object?>[];
   final notified = <Uint8List>[];
 
+  /// Centrals the host disconnected.
+  final dropped = <Object?>[];
+
   Future<void> start({
     BluetoothLowEnergyStateArgs initialState = BluetoothLowEnergyStateArgs.on,
   }) async {
@@ -42,6 +47,7 @@ void main() {
     published = null;
     connectedTo.clear();
     notified.clear();
+    dropped.clear();
     final on = Uint8List.fromList(<int>[1, 0]);
     final indicate = Uint8List.fromList(<int>[2, 0]);
     final off = Uint8List.fromList(<int>[0, 0]);
@@ -113,7 +119,10 @@ void main() {
         },
         'startAdvertising': (_) => null,
         'stopAdvertising': (_) => null,
-        'disconnect': (_) => null,
+        'disconnect': (args) {
+          dropped.add(args.first);
+          return null;
+        },
         'sendResponse': (_) => null,
         'notifyCharacteristicChanged': (args) {
           if (published == null) throw StateError('service was removed');
@@ -135,6 +144,11 @@ void main() {
   test('an Android phone hosts a match and can send state in it', () async {
     await start();
     await lobby.startHosting('Vedat');
+    peripheral.onConnectionStateChanged(
+      CentralArgs(addressArgs: _earlyStranger),
+      0,
+      ConnectionStateArgs.connected,
+    );
     final joiner = CentralArgs(addressArgs: _peerAddress);
     final stateArgs = published!.characteristicsArgs.first;
     peripheral
@@ -164,6 +178,41 @@ void main() {
     final session = (lobby.state as LobbyReady).session;
     await session.transport.send(MessageType.state, <String, Object?>{'n': 1});
     expect(notified, isNotEmpty);
+    expect(dropped, <String>[_earlyStranger]);
+
+    peripheral.onConnectionStateChanged(
+      CentralArgs(addressArgs: _lateStranger),
+      0,
+      ConnectionStateArgs.connected,
+    );
+    await pumpEventQueue();
+    expect(dropped, <String>[_earlyStranger, _lateStranger]);
+  });
+
+  test('a flood of made-up hosts is cut off', () async {
+    await start();
+    final found = <DiscoveredHost>[];
+    final scan = BluetoothLowEnergyScanner(
+      manager: central,
+    ).scan(timeout: const Duration(seconds: 1)).listen(found.add);
+    await pumpEventQueue();
+    for (var i = 0; i < 200; i++) {
+      central.onDiscovered(
+        PeripheralArgs(
+          addressArgs: '7A:BB:CC:DD:EE:${i.toRadixString(16).padLeft(2, '0')}',
+        ),
+        -40,
+        AdvertisementArgs(
+          nameArgs: 'Host $i',
+          serviceUUIDsArgs: <String>[],
+          serviceDataArgs: <String, Uint8List>{},
+          manufacturerSpecificDataArgs: <ManufacturerSpecificDataArgs>[],
+        ),
+      );
+    }
+    await pumpEventQueue();
+    expect(found, hasLength(50));
+    await scan.cancel();
   });
 
   test('joining dials the discovered address with a large MTU', () async {

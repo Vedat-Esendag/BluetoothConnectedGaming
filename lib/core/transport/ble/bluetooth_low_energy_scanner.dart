@@ -25,6 +25,10 @@ class BluetoothLowEnergyScanner implements BleScanner {
   /// on a connect by itself, so a host that has gone would hang the lobby.
   static const Duration _stepTimeout = Duration(seconds: 10);
 
+  /// Hosts reported per scan. More than any room holds; it bounds what a device
+  /// cycling through made-up addresses can cost.
+  static const int _maxDiscovered = 50;
+
   final ble.CentralManager _manager;
 
   final ble.UUID _serviceUuid = ble.UUID.fromString(GattContract.serviceUuid);
@@ -40,6 +44,9 @@ class BluetoothLowEnergyScanner implements BleScanner {
   /// The plugin's own object has to be kept: a peripheral cannot be looked up
   /// again from its UUID (Android wants a MAC address, iOS has no lookup).
   final Map<String, ble.Peripheral> _discovered = <String, ble.Peripheral>{};
+
+  /// The link being made or held. Only its owner may disconnect it.
+  _Link? _link;
 
   @override
   Future<BleReadiness> ensureReady() => ensureBleReady(_manager);
@@ -76,6 +83,7 @@ class BluetoothLowEnergyScanner implements BleScanner {
           // lack it; report a host again only when its name turns up.
           final isNew = !_discovered.containsKey(id);
           if (!isNew && (name.isEmpty || !unnamed.remove(id))) return;
+          if (isNew && _discovered.length >= _maxDiscovered) return;
           if (isNew && name.isEmpty) unnamed.add(id);
           _discovered[id] = event.peripheral;
           if (controller.isClosed) return;
@@ -128,11 +136,13 @@ class BluetoothLowEnergyScanner implements BleScanner {
         'not in the latest scan',
       );
     }
+    await abandonConnect();
+    final link = _link = _Link(peripheral);
     try {
       await _manager.connect(peripheral).timeout(_stepTimeout);
     } on Object catch (error) {
       // A connect that timed out is still pending; withdraw it.
-      await disconnectQuietly(() => _manager.disconnect(peripheral));
+      await _drop(link);
       throw BleException(JoinFailureReason.connectionRefused, '$error');
     }
 
@@ -163,6 +173,7 @@ class BluetoothLowEnergyScanner implements BleScanner {
         peripheral: peripheral,
         stateCharacteristic: stateCharacteristic,
         inputCharacteristic: inputCharacteristic,
+        disconnect: () => _drop(link),
       );
       await _manager
           .setCharacteristicNotifyState(
@@ -171,19 +182,33 @@ class BluetoothLowEnergyScanner implements BleScanner {
             state: true,
           )
           .timeout(_stepTimeout);
+      if (!identical(_link, link)) {
+        throw const PeerConnectionClosed('abandoned while connecting');
+      }
       return connection;
     } on BleException {
-      await disconnectQuietly(() => _manager.disconnect(peripheral));
+      await _drop(link);
       rethrow;
     } on Object catch (error) {
       // A GATT error after connect must not leave the device connected.
-      await (connection?.close() ??
-          disconnectQuietly(() => _manager.disconnect(peripheral)));
+      await (connection?.close() ?? _drop(link));
       throw BleException(
         JoinFailureReason.characteristicDiscoveryFailed,
         '$error',
       );
     }
+  }
+
+  @override
+  Future<void> abandonConnect() async {
+    final link = _link;
+    if (link != null) await _drop(link);
+  }
+
+  Future<void> _drop(_Link link) async {
+    if (!identical(_link, link)) return;
+    _link = null;
+    await disconnectQuietly(() => _manager.disconnect(link.peripheral));
   }
 
   /// Android stays at 20-byte packets until asked for more; iOS negotiates by
@@ -209,6 +234,13 @@ class BluetoothLowEnergyScanner implements BleScanner {
   }
 }
 
+/// One attempt at a link. Two attempts on the same host are different links.
+class _Link {
+  _Link(this.peripheral);
+
+  final ble.Peripheral peripheral;
+}
+
 /// The joiner's side of the byte channel: writes go to the host's input
 /// characteristic, inbound bytes arrive as notifications on the state
 /// characteristic (ADR-0006).
@@ -218,8 +250,10 @@ class _CentralPeerConnection implements PeerConnection {
     required ble.Peripheral peripheral,
     required this.stateCharacteristic,
     required this.inputCharacteristic,
+    required Future<void> Function() disconnect,
   }) : _manager = manager,
-       _peripheral = peripheral {
+       _peripheral = peripheral,
+       _disconnect = disconnect {
     _notifiedSub = _manager.characteristicNotified.listen((event) {
       if (event.peripheral.uuid != _peripheral.uuid) return;
       if (event.characteristic.uuid != stateCharacteristic.uuid) return;
@@ -254,6 +288,7 @@ class _CentralPeerConnection implements PeerConnection {
 
   final ble.CentralManager _manager;
   final ble.Peripheral _peripheral;
+  final Future<void> Function() _disconnect;
 
   /// Host -> joiner notifications.
   final ble.GATTCharacteristic stateCharacteristic;
@@ -309,7 +344,7 @@ class _CentralPeerConnection implements PeerConnection {
     await _connectionSub?.cancel();
     await _mtuSub?.cancel();
     _setState(PeerConnectionState.disconnected);
-    await disconnectQuietly(() => _manager.disconnect(_peripheral));
+    await _disconnect();
     _incoming.close();
     if (!_stateChanges.isClosed) await _stateChanges.close();
   }

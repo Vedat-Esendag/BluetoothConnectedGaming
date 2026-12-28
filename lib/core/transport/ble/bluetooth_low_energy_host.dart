@@ -23,6 +23,9 @@ class BluetoothLowEnergyHost implements BleHost {
   BluetoothLowEnergyHost({ble.PeripheralManager? manager})
     : _manager = manager ?? ble.PeripheralManager();
 
+  /// How long the radio may take to go on air before hosting has failed.
+  static const Duration _startTimeout = Duration(seconds: 5);
+
   final ble.PeripheralManager _manager;
 
   final ble.UUID _serviceUuid = ble.UUID.fromString(GattContract.serviceUuid);
@@ -66,10 +69,18 @@ class BluetoothLowEnergyHost implements BleHost {
   _connectionSub;
   StreamSubscription<ble.CentralMTUChangedEventArgs>? _mtuSub;
 
+  /// Everyone connected, seated or not. Only filled where the platform reports
+  /// connections, which is also where a central can be disconnected.
+  final Map<String, ble.Central> _connected = <String, ble.Central>{};
+
   bool _advertising = false;
 
   /// Whether a new joiner may still take the seat.
   bool _accepting = false;
+
+  /// Tail of the queue of advertising calls. The plugin tracks one start at a
+  /// time, so stopping and hosting again quickly must not overlap.
+  Future<void> _radio = Future<void>.value();
 
   @override
   Stream<PeerConnection> get connections => _connections.stream;
@@ -78,47 +89,57 @@ class BluetoothLowEnergyHost implements BleHost {
   Future<BleReadiness> ensureReady() => ensureBleReady(_manager);
 
   @override
-  Future<void> startAdvertising(String displayName) async {
-    if (_advertising) return;
-    _listen();
-
-    try {
-      // Republish from scratch: a stale service from a previous session would
-      // advertise characteristics this host is no longer serving.
-      await _manager.removeAllServices();
-      await _manager.addService(
-        ble.GATTService(
-          uuid: _serviceUuid,
-          isPrimary: true,
-          includedServices: const <ble.GATTService>[],
-          characteristics: <ble.GATTCharacteristic>[
-            _stateCharacteristic,
-            _inputCharacteristic,
-          ],
-        ),
-      );
-      // The service UUID must be in the advertisement itself, not only in the
-      // GATT table — iOS centrals can only scan by advertised service
-      // (ADR-0006).
-      _accepting = true;
-      await _manager.startAdvertising(
-        ble.Advertisement(
-          name: displayName,
-          serviceUUIDs: <ble.UUID>[_serviceUuid],
-        ),
-      );
+  Future<void> startAdvertising(String displayName) {
+    _accepting = true;
+    return _queue(() async {
+      // Stopped again before its turn came, or already on air.
+      if (!_accepting || _advertising) return;
+      _listen();
       _advertising = true;
-      // Stopped while the radio was starting, when there was nothing to stop.
-      if (!_accepting) await stopAdvertising();
-    } on Object catch (error) {
-      _accepting = false;
-      throw BleHostException(HostFailureReason.advertisingFailed, '$error');
-    }
+      try {
+        await _goOnAir(displayName).timeout(_startTimeout);
+      } on Object catch (error) {
+        _accepting = false;
+        // A start that timed out may still go through; take it back.
+        await _goOffAir();
+        throw BleHostException(HostFailureReason.advertisingFailed, '$error');
+      }
+    });
+  }
+
+  Future<void> _goOnAir(String displayName) async {
+    // Republish from scratch: a stale service from a previous session would
+    // advertise characteristics this host is no longer serving.
+    await _manager.removeAllServices();
+    await _manager.addService(
+      ble.GATTService(
+        uuid: _serviceUuid,
+        isPrimary: true,
+        includedServices: const <ble.GATTService>[],
+        characteristics: <ble.GATTCharacteristic>[
+          _stateCharacteristic,
+          _inputCharacteristic,
+        ],
+      ),
+    );
+    // The service UUID must be in the advertisement itself, not only in the
+    // GATT table — iOS centrals can only scan by advertised service
+    // (ADR-0006).
+    await _manager.startAdvertising(
+      ble.Advertisement(
+        name: displayName,
+        serviceUUIDs: <ble.UUID>[_serviceUuid],
+      ),
+    );
   }
 
   @override
-  Future<void> stopAdvertising() async {
+  Future<void> stopAdvertising() {
     _accepting = false;
+    return _queue(_goOffAir);
+  }
+
+  Future<void> _goOffAir() async {
     if (!_advertising) return;
     _advertising = false;
     try {
@@ -126,6 +147,13 @@ class BluetoothLowEnergyHost implements BleHost {
     } on Object catch (error) {
       debugPrint('BluetoothLowEnergyHost: stopAdvertising failed — $error');
     }
+  }
+
+  Future<void> _queue(Future<void> Function() call) {
+    final queued = _radio.then((_) => call());
+    // One failed call must not fail the ones behind it.
+    _radio = queued.catchError((Object _) {});
+    return queued;
   }
 
   @override
@@ -203,8 +231,15 @@ class BluetoothLowEnergyHost implements BleHost {
         eventsIfSupported(
           () => _manager.connectionStateChanged,
         ).listen((event) {
+          final id = event.central.uuid.toString();
           if (event.state == ble.ConnectionState.disconnected) {
-            unawaited(_dropCentral(event.central.uuid.toString()));
+            _connected.remove(id);
+            unawaited(_dropCentral(id));
+          } else {
+            _connected[id] = event.central;
+            if (!_accepting && id != _joinerId) {
+              unawaited(_disconnectCentral(event.central));
+            }
           }
         });
 
@@ -236,6 +271,7 @@ class BluetoothLowEnergyHost implements BleHost {
     );
     _joiner = connection;
     _joinerId = id;
+    _disconnectStrangers();
     unawaited(connection.refreshNotifyLength());
     if (!_connections.isClosed) _connections.add(connection);
   }
@@ -246,6 +282,14 @@ class BluetoothLowEnergyHost implements BleHost {
     _joiner = null;
     _joinerId = null;
     await connection?.close();
+  }
+
+  /// Nobody but the joiner has business on the link during a match, not even
+  /// connected and idle: Android buffers what they write before asking us.
+  void _disconnectStrangers() {
+    for (final MapEntry(key: id, value: central) in _connected.entries) {
+      if (id != _joinerId) unawaited(_disconnectCentral(central));
+    }
   }
 
   Future<void> _disconnectCentral(ble.Central central) =>

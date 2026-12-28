@@ -122,7 +122,6 @@ class LobbyController extends ChangeNotifier {
       return;
     }
 
-    _set(LobbyHosting(name));
     await _hostSub?.cancel();
     if (attempt != _attempt) return;
     // Take the first joiner and stop advertising: NearPlay is a two-device
@@ -131,7 +130,11 @@ class LobbyController extends ChangeNotifier {
       (connection) => unawaited(_onJoinerArrived(connection, name)),
       onError: (Object error) => _set(_hostFailure(error)),
     );
+    await _advertise(name, attempt);
+  }
 
+  Future<void> _advertise(String name, int attempt) async {
+    _set(LobbyHosting(name));
     try {
       await _host.startAdvertising(name);
     } on Object catch (error) {
@@ -199,12 +202,18 @@ class LobbyController extends ChangeNotifier {
     _attempt++;
     final launching = _launching;
     _launching = null;
-    await launching?.close();
-    await _stopScanning();
-    await _hostSub?.cancel();
+    final hostSub = _hostSub;
     _hostSub = null;
-    await _host.stopAdvertising();
     _set(const LobbyIdle());
+    // All started before waiting for any: a joiner arriving now must not get
+    // in, and the player may already be starting something new.
+    await Future.wait<void>(<Future<void>>[
+      ?hostSub?.cancel(),
+      ?launching?.close(),
+      _scanner.abandonConnect(),
+      _stopScanning(),
+      _host.stopAdvertising(),
+    ]);
   }
 
   Future<void> _onJoinerArrived(
@@ -243,6 +252,12 @@ class LobbyController extends ChangeNotifier {
       _set(LobbyReady(session));
     } on HandshakeException catch (error) {
       if (attempt != _attempt) return;
+      if (role == PeerRole.host) {
+        // Anyone nearby can connect, by mistake or to be a nuisance. The friend
+        // being waited for may still come, so keep the seat open.
+        await _advertise(localName, attempt);
+        return;
+      }
       _set(LobbyFailed(_handshakeMessage(error.failure)));
     } on Object {
       if (attempt != _attempt) return;
@@ -279,9 +294,12 @@ class LobbyController extends ChangeNotifier {
   }
 
   Future<void> _stopScanning() async {
-    await _scanSub?.cancel();
+    final scanSub = _scanSub;
     _scanSub = null;
-    await _scanner.stopScan();
+    await Future.wait<void>(<Future<void>>[
+      ?scanSub?.cancel(),
+      _scanner.stopScan(),
+    ]);
   }
 
   LobbyFailed _readinessFailure(BleReadiness readiness) {
@@ -391,6 +409,7 @@ class LobbyController extends ChangeNotifier {
     if (_state case LobbyReady(:final session)) {
       await session.transport.disconnect();
     }
+    await _scanner.abandonConnect();
     await _host.dispose();
   }
 }

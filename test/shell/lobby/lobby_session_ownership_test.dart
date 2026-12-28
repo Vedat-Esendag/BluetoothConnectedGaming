@@ -123,6 +123,7 @@ void main() {
     final host = _OwningFakeHost(hostLink);
     final scanner = _MockBleScanner();
     when(scanner.stopScan).thenAnswer((_) async {});
+    when(scanner.abandonConnect).thenAnswer((_) async {});
 
     GameSession? handedOff;
 
