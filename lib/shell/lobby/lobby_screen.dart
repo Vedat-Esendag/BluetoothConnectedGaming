@@ -49,6 +49,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
   late final LobbyController _controller = LobbyController(
     host: widget.host ?? BluetoothLowEnergyHost(),
     scanner: widget.scanner ?? BluetoothLowEnergyScanner(),
+    gameId: widget.game.id,
     launcher: widget.launcher ?? const SessionLauncher(),
   );
   final TextEditingController _nameField = TextEditingController(

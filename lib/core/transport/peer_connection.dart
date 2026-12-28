@@ -24,6 +24,8 @@ enum PeerConnectionState {
 /// **Contract for implementations:**
 /// - [incomingBytes] delivers chunks **in send order**. The framing layer
 ///   (ADR-0010) relies on that ordering and cannot recover without it.
+/// - [incomingBytes] is listened to once, and bytes arriving before that are
+///   held: the peer may write before the transport exists.
 /// - Chunks may be split or coalesced arbitrarily; a listener must not assume a
 ///   chunk is one logical frame.
 /// - [maxChunkBytes] reflects the negotiated MTU and may grow after connect.

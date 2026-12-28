@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transport.dart';
 import 'package:bluetooth_connected_gaming/games/coinflip/coinflip_screen.dart';
@@ -16,19 +18,24 @@ void main() {
     addTearDown(tester.view.reset);
     final (hostLink, guestLink) = LoopbackPeerConnection.pair();
     const longName = 'WWWWWWWWWWWWWWWWWWWWWWWW';
-    CoinFlipScreen screen(LoopbackPeerConnection link, PeerRole role) =>
-        CoinFlipScreen(
-          session: GameSession(
-            transport: PeerConnectionTransport(
-              connection: link,
-              localPeerId: role.name,
-            ),
-            role: role,
-            localPlayerId: role.name,
-            localPlayerName: longName,
-            remotePlayerName: longName,
-          ),
-        );
+    final transports = <PeerConnectionTransport>[];
+    CoinFlipScreen screen(LoopbackPeerConnection link, PeerRole role) {
+      final transport = PeerConnectionTransport(
+        connection: link,
+        localPeerId: role.name,
+      );
+      transports.add(transport);
+      return CoinFlipScreen(
+        session: GameSession(
+          transport: transport,
+          role: role,
+          localPlayerId: role.name,
+          localPlayerName: longName,
+          remotePlayerName: longName,
+        ),
+      );
+    }
+
     await tester.pumpWidget(
       MaterialApp(
         home: Row(
@@ -54,5 +61,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('$round flips'), findsNWidgets(2));
     }
+
+    for (final transport in transports) {
+      unawaited(transport.disconnect());
+    }
+    await tester.pump(const Duration(seconds: 5));
   });
 }

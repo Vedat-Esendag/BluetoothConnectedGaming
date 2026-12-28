@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
@@ -168,5 +169,7 @@ void main() {
     await tester.tap(find.text('Leave'));
     await settle();
     expect(find.byType(PoolGameWidget), findsNothing);
+    unawaited(transport.disconnect());
+    await tester.pump(const Duration(seconds: 5));
   });
 }

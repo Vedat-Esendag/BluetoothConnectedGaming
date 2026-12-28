@@ -68,6 +68,7 @@ class _ImmediateLauncher implements SessionLauncher {
     required PeerConnection connection,
     required PeerRole role,
     required String localName,
+    required String gameId,
     Duration handshakeTimeout = const Duration(seconds: 10),
   }) async => GameSession(
     transport: PeerConnectionTransport(
@@ -131,6 +132,7 @@ void main() {
     final host = _OwningFakeHost(hostLink);
     final scanner = _MockBleScanner();
     when(scanner.stopScan).thenAnswer((_) async {});
+    when(scanner.abandonConnect).thenAnswer((_) async {});
 
     GameSession? handedOff;
 
@@ -153,7 +155,9 @@ void main() {
     host.emitJoiner();
     // Not pumpAndSettle: the lobby shows an indeterminate spinner mid-connect,
     // which never settles.
-    for (var i = 0; i < 5; i++) {
+    // Long enough for the route transition to finish, because a replaced route
+    // is only disposed once it has.
+    for (var i = 0; i < 50; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
 

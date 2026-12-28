@@ -16,19 +16,13 @@ const double minimumLineCoverage = 80;
 
 /// Files excluded from the measurement.
 ///
-/// Only the radio adapters, and only because they cannot be unit-tested at all:
-/// every line in them is a call into a platform channel that needs a real
-/// Bluetooth stack. Counting them would drag the floor down until it stopped
-/// catching anything, and raising it would just push people to write mock-only
-/// tests that assert the adapter calls the plugin. They are covered by the
-/// real-device runbook instead (docs/testing/bluetooth-smoke-test.md, #26).
-///
 /// This list is deliberately short and deliberately awkward to add to: a file
-/// that "can't be tested" is usually a file that needs an interface extracted,
-/// which is exactly what `BleScanner`/`BleHost` are.
+/// that "can't be tested" is usually a file that needs an interface extracted.
+/// The radio adapters used to be here and hid four bugs that stopped every
+/// match; they are now tested against the plugin's own classes. Passing says
+/// nothing about a real radio, which docs/testing/bluetooth-smoke-test.md
+/// covers (#26).
 const List<String> untestableOnCi = <String>[
-  'lib/core/transport/ble/bluetooth_low_energy_scanner.dart',
-  'lib/core/transport/ble/bluetooth_low_energy_host.dart',
   'lib/core/bluetooth_service.dart',
 ];
 

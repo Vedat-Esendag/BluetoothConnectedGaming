@@ -3,7 +3,7 @@
 Date: 2026-06-15
 
 ## Status
-Accepted
+Accepted. ADR-0012 adds a fifth type, `bye`.
 
 ## Context
 Peers need a shared contract for the messages they exchange (issue #12). The

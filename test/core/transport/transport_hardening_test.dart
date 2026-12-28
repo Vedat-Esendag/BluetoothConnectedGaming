@@ -36,7 +36,7 @@ void main() {
       // session would be torn down as a framing violation.
       await Future.wait<void>(<Future<void>>[
         for (var i = 0; i < 6; i++)
-          host.send(MessageType.state, <String, Object?>{
+          host.send(MessageType.input, <String, Object?>{
             'n': i,
             'padding': 'x' * 200,
           }),
@@ -54,6 +54,64 @@ void main() {
       await sub.cancel();
       await host.disconnect();
       await client.disconnect();
+    });
+
+    test('a failed write ends the session on both phones', () async {
+      final (hostLink, clientLink) = LoopbackPeerConnection.pair();
+      final host = PeerConnectionTransport(
+        connection: hostLink,
+        localPeerId: 'host-1',
+      );
+      final client = PeerConnectionTransport(
+        connection: clientLink,
+        localPeerId: 'client-1',
+      );
+
+      // The link stays up, but the client is left holding half a frame.
+      hostLink.failWritesAfter = 2;
+      await expectLater(
+        host.send(MessageType.input, <String, Object?>{'pad': 'x' * 200}),
+        throwsA(isA<PeerConnectionClosed>()),
+      );
+      await pumpEventQueue();
+
+      expect(host.state, PeerConnectionState.disconnected);
+      expect(client.state, PeerConnectionState.disconnected);
+    });
+
+    test('a goodbye waits for the frame being written', () async {
+      final (hostLink, clientLink) = LoopbackPeerConnection.pair();
+      final host = PeerConnectionTransport(
+        connection: hostLink,
+        localPeerId: 'host-1',
+      );
+      final client = PeerConnectionTransport(
+        connection: clientLink,
+        localPeerId: 'client-1',
+      );
+      final received = <Object?>[];
+      Object? violation;
+      client.incoming.listen(
+        (m) => received.add(m.payload['n']),
+        onError: (Object error) => violation = error,
+      );
+
+      final sent = host.send(MessageType.input, <String, Object?>{
+        'n': 1,
+        'pad': 'x' * 200,
+      });
+      // Let some chunks out, so the frame is genuinely half written.
+      while (hostLink.sentChunks.length < 3) {
+        await Future<void>.microtask(() {});
+      }
+      final leaving = host.disconnect();
+      await sent;
+      await leaving;
+      await pumpEventQueue();
+
+      expect(received, <int>[1]);
+      expect(violation, isNull);
+      expect(client.state, PeerConnectionState.disconnected);
     });
 
     test('a failed send does not poison later sends', () async {

@@ -6,18 +6,17 @@ Live tracker: https://github.com/Vedat-Esendag/BluetoothConnectedGaming/issues
 
 ## Where we are
 
-**M1 (transport) and M2 (Pool) are done.** The critical path that this document
-used to chart — from "undecided transport" to "Pool is playable" — has been
-walked end to end: two devices discover each other over BLE, hand-shake into a
-session, and play a real game of 8-ball with the host simulating and the client
-rendering.
+**M1 (transport) and M2 (Pool) are written, but not proven.** In tests, two
+phones discover each other, shake hands into a session, and play 8-ball with the
+host simulating and the client rendering. No match has been played on two real
+phones.
 
 The one caveat that outranks everything else below:
 
-> **The BLE adapters have never run on a radio.** They type-check and the whole
-> stack above them is tested over a loopback link, but no code here has actually
+> **The BLE adapters have never run on a radio.** CI runs them against the
+> plugin's own classes and a fake pair of iPhones, but no code here has actually
 > advertised or scanned on hardware. `docs/testing/bluetooth-smoke-test.md` is
-> the gate, and it needs two phones — ideally one Android and one iOS.
+> the gate, and it needs two phones — two iPhones first (ADR-0012).
 
 ### The critical path, as walked
 
@@ -57,6 +56,8 @@ requirement, and the win condition. Deliberately still simplified:
 - **Calling the 8-ball** to a pocket is not required.
 
 ### Session robustness
+- **Ask before letting someone join.** Whoever connects first takes the second
+  seat; the host is not asked.
 - **Reconnect.** A dropped link currently ends the game. Resuming would need a
   session identity that survives the connection, because replay protection is
   scoped to one transport (ADR-0010 addendum) — so this is a protocol change,
@@ -85,3 +86,4 @@ the decisions. The load-bearing ones:
 | 0009 | `bluetooth_low_energy` for both central and peripheral |
 | 0010 | Frame chunking, bounded reassembly, replay protection |
 | 0011 | Session lifecycle; discovery lives in the lobby, not the transport |
+| 0012 | Stay on BLE for iPhone play; pings, goodbyes and time limits |
