@@ -48,7 +48,7 @@ class BallSpin {
 
 /// How one ball should be drawn right now.
 class ShownBall {
-  ShownBall._(this.id, this.position, this.spin) : _target = position;
+  ShownBall._(this.id, this.position, this.spin);
 
   final int id;
 
@@ -63,10 +63,6 @@ class ShownBall {
 
   /// The pocket it is falling into, once [drop] is above 0.
   Offset hole = Offset.zero;
-
-  /// Where the last snapshot had it, and how far that was from the one before.
-  Offset _target;
-  Offset _lastStep = Offset.zero;
 }
 
 /// Turns a series of snapshots into balls that roll, and that fall into the
@@ -76,16 +72,12 @@ class ShownBall {
 /// the rolling for itself and the two may differ. Nothing here feeds back into
 /// the simulation (ADR-0003).
 class PoolBallMotion {
-  /// Any further than this between two frames of a simulation is a ball being
-  /// put somewhere. A client cannot tell: at 20 snapshots a second a hard shot
-  /// covers more than this between two, so there balls always glide.
-  static const double _jump = 3;
+  /// Any further than this between two frames is a ball being put somewhere. The
+  /// hardest shot covers 3.6 on a guest that draws only 30 frames a second.
+  static const double _jump = 4.5;
 
   /// How long a ball takes to fall out of sight, in seconds.
   static const double _dropTime = 0.22;
-
-  /// How quickly a smoothed ball catches up with its snapshot, in seconds.
-  static const double _catchUpTime = 0.04;
 
   static final List<Offset> _holes = <Offset>[
     for (final pocket in PoolTable.pockets) Offset(pocket.x, pocket.y),
@@ -97,30 +89,18 @@ class PoolBallMotion {
   Iterable<ShownBall> get balls => _balls.values.where((b) => b.drop < 1);
 
   /// Move on by [dt] seconds, to the table in [snapshot].
-  ///
-  /// With [smooth], balls glide between snapshots instead of stepping. A client
-  /// needs it, because it hears from the host only 20 times a second.
-  void advance(PoolSnapshot snapshot, double dt, {bool smooth = false}) {
+  void advance(PoolSnapshot snapshot, double dt) {
     for (final ball in snapshot.balls) {
       final target = Offset(ball.x, ball.y);
       final shown = _balls[ball.id];
       if (ball.pocketed) {
-        if (shown != null) _fall(shown, dt);
+        if (shown != null) _fall(shown, target, dt);
       } else if (shown == null ||
           shown.drop > 0 ||
-          (!smooth && (target - shown.position).distance > _jump)) {
+          (target - shown.position).distance > _jump) {
         _balls[ball.id] = ShownBall._(ball.id, target, _racked(ball.id));
       } else {
-        if (target != shown._target) {
-          shown
-            .._lastStep = target - shown._target
-            .._target = target;
-        }
-        final step = target - shown.position;
-        final share = smooth && step.distance > 0.005
-            ? 1 - math.exp(-dt / _catchUpTime)
-            : 1.0;
-        _roll(shown, step * share);
+        _roll(shown, target - shown.position);
       }
     }
   }
@@ -134,13 +114,11 @@ class PoolBallMotion {
     ball.spin = ball.spin.rolled(heading, distance / PoolTable.ballRadius);
   }
 
-  void _fall(ShownBall ball, double dt) {
+  /// [ball] went down near [where].
+  void _fall(ShownBall ball, Offset where, double dt) {
     if (ball.drop == 0) {
-      // A snapshot does not say where a potted ball went, so it is taken to
-      // have kept going the way it was.
-      final heading = ball._target + ball._lastStep;
       ball.hole = _holes.reduce(
-        (a, b) => (a - heading).distance <= (b - heading).distance ? a : b,
+        (a, b) => (a - where).distance <= (b - where).distance ? a : b,
       );
     }
     ball.drop = math.min(1, ball.drop + dt / _dropTime);

@@ -118,13 +118,17 @@ class PoolHud extends StatelessWidget {
               onPull: (power) => onPull?.call(power),
               onRelease: () => onRelease?.call(),
               onCancel: () => onCancelPull?.call(),
-              art: art,
             ),
           ),
         if (state.isGameOver)
           _WinnerCard(
             title: _winnerTitle,
             reason: _endReason,
+            score: <(String, int)>[
+              for (final player in PoolPlayer.values)
+                (_subject(player), state.gamesWonBy(player)),
+            ],
+            art: art,
             onRematch: onRematch,
           ),
       ],
@@ -146,6 +150,7 @@ class PoolHud extends StatelessWidget {
                   isShooting:
                       player == state.currentPlayer && !state.isGameOver,
                   remaining: state.remainingFor(player),
+                  gamesWon: _isRematch ? state.gamesWonBy(player) : null,
                   art: art,
                 ),
               ),
@@ -154,6 +159,10 @@ class PoolHud extends StatelessWidget {
       ),
     );
   }
+
+  /// Whether there is a match score worth showing.
+  bool get _isRematch =>
+      PoolPlayer.values.any((player) => state.gamesWonBy(player) > 0);
 
   /// In a two-device match the bar is about *you*, not about a seat number — a
   /// player should not have to remember which one they are.
@@ -228,6 +237,7 @@ class _Seat extends StatelessWidget {
     required this.description,
     required this.isShooting,
     required this.remaining,
+    required this.gamesWon,
     required this.art,
   });
 
@@ -237,6 +247,10 @@ class _Seat extends StatelessWidget {
   final String description;
   final bool isShooting;
   final List<int>? remaining;
+
+  /// Games won in this match, or null before anyone has won one.
+  final int? gamesWon;
+
   final PoolArt? art;
 
   @override
@@ -244,7 +258,11 @@ class _Seat extends StatelessWidget {
     final remaining = this.remaining;
     return Semantics(
       container: true,
-      label: isShooting ? '$description, to shoot' : description,
+      label: <String>[
+        description,
+        if (isShooting) 'to shoot',
+        if (gamesWon case final won?) 'games won: $won',
+      ].join(', '),
       excludeSemantics: true,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 240),
@@ -259,11 +277,19 @@ class _Seat extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                label,
-                style: NearPlayText.caption,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: NearPlayText.caption,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (gamesWon case final won?)
+                    Text('$won', style: NearPlayText.caption),
+                ],
               ),
               if (remaining == null)
                 Text(
@@ -316,12 +342,21 @@ class _WinnerCard extends StatelessWidget {
   const _WinnerCard({
     required this.title,
     required this.reason,
+    required this.score,
     required this.onRematch,
+    required this.art,
   });
+
+  static const double _ballDiameter = 72;
 
   final String title;
   final String? reason;
+
+  /// Each player's name and the games they have won.
+  final List<(String, int)> score;
+
   final VoidCallback onRematch;
+  final PoolArt? art;
 
   @override
   Widget build(BuildContext context) {
@@ -339,6 +374,13 @@ class _WinnerCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  Center(
+                    child: CustomPaint(
+                      size: const Size.square(_ballDiameter),
+                      painter: _EightBallPainter(art),
+                    ),
+                  ),
+                  const SizedBox(height: NearPlaySpacing.lg),
                   Text(
                     title,
                     style: NearPlayText.title,
@@ -350,6 +392,13 @@ class _WinnerCard extends StatelessWidget {
                       style: NearPlayText.body,
                       textAlign: TextAlign.center,
                     ),
+                  const SizedBox(height: NearPlaySpacing.lg),
+                  Row(
+                    children: <Widget>[
+                      for (final (name, won) in score)
+                        Expanded(child: _Score(name, won)),
+                    ],
+                  ),
                   const SizedBox(height: NearPlaySpacing.margin),
                   FilledButton(
                     onPressed: onRematch,
@@ -363,4 +412,48 @@ class _WinnerCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A player and the games they have won in this match.
+class _Score extends StatelessWidget {
+  const _Score(this.name, this.won);
+
+  final String name;
+  final int won;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Column(
+        children: <Widget>[
+          Text('$won', style: NearPlayText.title),
+          Text(
+            name,
+            style: NearPlayText.detail,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The ball every game ends on.
+class _EightBallPainter extends CustomPainter {
+  const _EightBallPainter(this.art);
+
+  final PoolArt? art;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    art
+      ?..paintBallShadow(canvas, center, radius * 0.85)
+      ..paintBall(canvas, PoolRulesEngine.eightBall, center, radius);
+  }
+
+  @override
+  bool shouldRepaint(_EightBallPainter oldDelegate) => oldDelegate.art != art;
 }

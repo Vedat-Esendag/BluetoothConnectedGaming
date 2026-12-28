@@ -42,6 +42,13 @@ class PoolPainter {
     balls.forEach(_paintBall);
   }
 
+  /// The line the breaker plays from behind.
+  void paintHeadString() => _canvas.drawLine(
+    _viewport.toScreen(PoolTable.headString, -PoolTable.halfHeight),
+    _viewport.toScreen(PoolTable.headString, PoolTable.halfHeight),
+    _line(const Color(0x59FFFFFF)),
+  );
+
   /// A ring round the cue ball, for when it may be picked up.
   void paintPickUpRing(Offset cueBall) => _canvas.drawCircle(
     _screen(cueBall),

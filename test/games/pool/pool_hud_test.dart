@@ -137,6 +137,55 @@ void main() {
       await finger.up();
     });
 
+    testWidgets('the power bar gives way when there is nothing to do', (
+      tester,
+    ) async {
+      double opacity() => tester
+          .widget<AnimatedOpacity>(
+            find.descendant(
+              of: find.byType(PoolPowerControl),
+              matching: find.byType(AnimatedOpacity),
+            ),
+          )
+          .opacity;
+
+      await show(tester, const PoolGameState(currentPlayer: PoolPlayer.one));
+      expect(opacity(), 0);
+
+      await show(
+        tester,
+        const PoolGameState(
+          currentPlayer: PoolPlayer.one,
+          lastFoul: PoolFoul.scratch,
+        ),
+      );
+      expect(opacity(), 1);
+    });
+
+    testWidgets('keeps the match score once a game has been won', (
+      tester,
+    ) async {
+      await show(tester, const PoolGameState(currentPlayer: PoolPlayer.one));
+      expect(find.text('0'), findsNothing);
+
+      await show(
+        tester,
+        const PoolGameState(
+          currentPlayer: PoolPlayer.one,
+          winner: PoolPlayer.one,
+          gamesWon: <PoolPlayer, int>{PoolPlayer.one: 3, PoolPlayer.two: 2},
+        ),
+        localSeat: PoolPlayer.two,
+      );
+      // In the bar and on the card.
+      expect(find.text('3'), findsNWidgets(2));
+      expect(find.text('2'), findsNWidgets(2));
+      expect(
+        find.bySemanticsLabel('You: any ball, games won: 2'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('says why a game was lost', (tester) async {
       await show(
         tester,

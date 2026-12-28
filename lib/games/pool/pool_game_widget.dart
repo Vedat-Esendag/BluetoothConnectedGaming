@@ -70,6 +70,9 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
     final session = widget.session;
     if (session != null) {
       _binding = PoolNetworkBinding(session: session, game: _game);
+      _game.canShootNotifier.addListener(() {
+        if (_game.canShoot) _feedback.yourTurn();
+      });
     }
     _game.onTableEvent = _feedback.play;
     unawaited(_feedback.load());

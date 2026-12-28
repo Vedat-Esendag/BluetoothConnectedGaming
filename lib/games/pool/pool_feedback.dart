@@ -59,6 +59,9 @@ class PoolFeedback {
     _touch(event.kind, strength);
   }
 
+  /// Tells a player who may have looked away that the table is theirs.
+  void yourTurn() => unawaited(HapticFeedback.lightImpact());
+
   bool _isCrowded(PoolTableEventKind kind, double strength) {
     final now = _now();
     if (_last[kind] case (
