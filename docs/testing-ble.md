@@ -127,8 +127,8 @@ the smoke-test runbook (#26). Least-painful loop:
 
 Two layers:
 
-- **The BLE stack:** `bluetooth_low_energy` logs through `package:logging`. Set
-  `CentralManager().logLevel` and `PeripheralManager().logLevel` in a debug build.
+- **The BLE stack:** the plugin offers no switch for more logging. Use Console.app
+  on a Mac for an iPhone, and `adb logcat` for Android.
 - **Our protocol:** `PeerConnectionTransport.droppedFrameCount` counts rejected
   frames. They are not logged one by one, because a hostile peer could flood the
   log (ADR-0010).
