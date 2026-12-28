@@ -76,6 +76,10 @@ class LoopbackPeerConnection implements PeerConnection {
   /// bytes rather than only on what was decoded.
   final List<Uint8List> sentChunks = <Uint8List>[];
 
+  /// Chunks that may still be written before writes start failing, with the
+  /// link itself staying up. Null means writes never fail.
+  int? failWritesAfter;
+
   @override
   PeerConnectionState get state => _state;
 
@@ -111,6 +115,10 @@ class LoopbackPeerConnection implements PeerConnection {
         'chunk',
         'exceeds maxChunkBytes ($_maxChunkBytes)',
       );
+    }
+    if (failWritesAfter case final left?) {
+      if (left == 0) throw StateError('GATT write failed');
+      failWritesAfter = left - 1;
     }
     sentChunks.add(chunk);
     _remote?._deliver(chunk);

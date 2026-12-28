@@ -92,9 +92,9 @@ void main() {
       final seen = <int>[];
       final sub = client.incoming.listen((m) => seen.add(m.seq));
 
-      await host.send(MessageType.ping, const <String, Object?>{});
-      await host.send(MessageType.ping, const <String, Object?>{});
-      await host.send(MessageType.ping, const <String, Object?>{});
+      await host.send(MessageType.input, const <String, Object?>{});
+      await host.send(MessageType.input, const <String, Object?>{});
+      await host.send(MessageType.input, const <String, Object?>{});
       await pumpEventQueue();
 
       expect(seen, <int>[0, 1, 2]);
@@ -241,7 +241,7 @@ void main() {
         await pumpEventQueue();
 
         expect(
-          () => host.send(MessageType.ping, const <String, Object?>{}),
+          () => host.send(MessageType.input, const <String, Object?>{}),
           throwsA(isA<PeerConnectionClosed>()),
         );
       },
@@ -276,7 +276,7 @@ void main() {
   });
 
   test('the loopback pair chunks at the worst-case BLE MTU', () async {
-    await host.send(MessageType.ping, const <String, Object?>{});
+    await host.send(MessageType.input, const <String, Object?>{});
     expect(
       hostLink.sentChunks.every((c) => c.length <= 20),
       isTrue,

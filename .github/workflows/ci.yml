@@ -3,8 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, so one stacked on another branch is checked too.
   pull_request:
-    branches: [main]
+
+env:
+  # Pinned: newer stables deprecate imports and raise the Gradle and Kotlin
+  # minimums, which would fail builds nobody touched. Bump it deliberately.
+  FLUTTER_VERSION: 3.47.9
 
 jobs:
   analyze-and-test:
@@ -15,6 +20,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - name: Verify formatting
@@ -35,9 +41,15 @@ jobs:
     needs: analyze-and-test
     steps:
       - uses: actions/checkout@v4
+      # The runner's default Java is newer than this project's Gradle accepts.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - run: flutter build apk --debug
@@ -51,6 +63,22 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - run: flutter build ios --no-codesign
+
+  # The Mac stands in for a second phone when testing Bluetooth.
+  build-macos:
+    name: Build macOS
+    runs-on: macos-latest
+    needs: analyze-and-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
