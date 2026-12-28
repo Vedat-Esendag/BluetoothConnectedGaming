@@ -32,3 +32,6 @@ coverage/
 
 # Stray tool logs
 *.log
+
+# Python, for tool/art
+__pycache__/

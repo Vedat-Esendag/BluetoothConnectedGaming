@@ -98,9 +98,9 @@ def bevel(obj, width, segments=3):
     return obj
 
 
-def cut(obj, cutter):
+def cut(obj, cutter, keep_inside=False):
     b = obj.modifiers.new("cut", "BOOLEAN")
-    b.operation, b.object, b.solver = "DIFFERENCE", cutter, "EXACT"
+    b.operation, b.object, b.solver = "INTERSECT" if keep_inside else "DIFFERENCE", cutter, "EXACT"
     cutter.hide_render = True
 
 

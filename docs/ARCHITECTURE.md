@@ -37,7 +37,7 @@ lib/
     lobby/                 host-or-join, ending in a live GameSession
     widgets/               shared shell widgets (glass, connection overlay, BT banner)
   main.dart                registers games
-assets/<id>/               a game's rendered pictures (ADR-0014)
+assets/<id>/               a game's rendered pictures (ADR-0014) and sounds (ADR-0015)
 shaders/                   the lighting of Pool's balls
 tool/art/                  Blender scripts that render the pictures
 test/
@@ -103,7 +103,7 @@ physics/scoring, and broadcasts authoritative snapshots. The client sends inputs
 and renders received state — it steps no physics at all, because two independent
 forge2d worlds diverge on floating-point rounding within seconds.
 
-For Pool: the host runs forge2d and broadcasts ball positions at 20 Hz while the
+For Pool: the host runs forge2d and broadcasts ball positions at up to 30 Hz while the
 table is moving (plus every turn/winner change, which must not be dropped); the
 client sends shot inputs. The host re-checks turn ownership before applying a
 remote shot.

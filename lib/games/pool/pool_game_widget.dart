@@ -6,6 +6,7 @@ import 'package:bluetooth_connected_gaming/core/transport/peer_connection.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_network_binding.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_aim.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_art.dart';
+import 'package:bluetooth_connected_gaming/games/pool/pool_feedback.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_game.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_hud.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_rules_engine.dart';
@@ -53,6 +54,7 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
   bool _isPlacing = false;
   bool _hasTurned = false;
 
+  final PoolFeedback _feedback = PoolFeedback();
   PoolArt? _art;
   bool _hasShot = false;
 
@@ -69,6 +71,8 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
     if (session != null) {
       _binding = PoolNetworkBinding(session: session, game: _game);
     }
+    _game.onTableEvent = _feedback.play;
+    unawaited(_feedback.load());
     unawaited(_loadArt());
   }
 
@@ -83,6 +87,7 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
     unawaited(_binding?.dispose());
     _game.stateNotifier.dispose();
     _game.canShootNotifier.dispose();
+    _feedback.dispose();
     _art?.dispose();
     super.dispose();
   }
@@ -180,7 +185,6 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
 
   void _onRelease() {
     if (_game.power == 0) return;
-    unawaited(HapticFeedback.mediumImpact());
     setState(() {
       _game.strike();
       _hasShot = true;
@@ -193,10 +197,8 @@ class _PoolGameWidgetState extends State<PoolGameWidget> {
     final state = _game.gameState;
     if (!_game.canShoot) {
       final isWaiting =
-          session != null &&
-          !_game.isMoving &&
-          state.currentPlayer != _game.localSeat;
-      return isWaiting ? '${session.remotePlayerName} is lining up.' : null;
+          session != null && state.currentPlayer != _game.localSeat;
+      return isWaiting ? '${session.remotePlayerName} is up.' : null;
     }
     if (!_hasShot) {
       return state.isBreak

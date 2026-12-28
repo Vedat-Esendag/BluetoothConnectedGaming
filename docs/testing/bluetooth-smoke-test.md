@@ -64,7 +64,7 @@ result anyone can reproduce.
 | 2.2 | Device B: open Pool → **Join a game** | Device A appears in the list **within 10 seconds**, under the name A typed. |
 | 2.3 | Check the proximity label on B | "Right here" with the phones touching; "Nearby"/"Far away" as you separate them. |
 | 2.4 | Device B: tap A | Both devices reach the Pool table. Neither hangs on "Connecting". |
-| 2.5 | Check both HUDs | A (host) shows "Your turn"; B shows "Waiting for &lt;A's name&gt;". Names are the ones typed, not device names or ids. |
+| 2.5 | Check both HUDs | One of them, picked at random, says "Your shot" and has a cue with an aim line. The other shows the same cue without the line and says that &lt;name&gt; is up. Names are the ones typed, not device names or ids. |
 
 **If 2.2 fails**, the advertisement is the suspect: iOS centrals can only scan
 by advertised service UUID, so the service UUID must be in the advertisement
@@ -74,13 +74,14 @@ packet and not only in the GATT table (ADR-0006).
 
 | # | Step | Expected |
 |---|------|----------|
-| 3.1 | Device A: take a shot | Balls move on **both** screens. B's table matches A's — same balls pocketed, same final positions. |
+| 3.0 | Player to shoot: drag the table to aim, then pull the bar at the bottom left and hold | The other screen shows the cue turning and drawing back, about as it happens. |
+| 3.1 | Device A, on its turn: let go to take a shot | Balls move on **both** screens. B's table matches A's — same balls pocketed, same final positions. |
 | 3.2 | Watch B during the shot | Motion is smooth, not a single jump at the end. (If it jumps, host broadcasts are not getting through mid-shot.) |
 | 3.3 | After the balls stop, check turn | Both devices agree whose turn it is. B's controls unlock, A's lock. |
 | 3.4 | Device B: take a shot | It is applied on A and rendered on both. This is the client→host direction. |
-| 3.5 | Device B: drag while it is **A's** turn | Nothing happens. No shot is sent. |
-| 3.6 | Play a full rack to a winner | Both devices show the same winner, with names. Only the host sees **Rematch**. |
-| 3.7 | Host taps Rematch | Both tables reset. |
+| 3.5 | Device B: drag the table and the bar while it is **A's** turn | Nothing happens. No shot is sent. |
+| 3.6 | Play a full rack to a winner | Both devices show the same winner, with names, and a **Rematch** button. |
+| 3.7 | Either player taps Rematch | Both tables reset, and the other player breaks. |
 
 ## 4. Losing the connection
 

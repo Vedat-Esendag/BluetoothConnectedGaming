@@ -36,6 +36,8 @@ dependencies:
   flame_forge2d: ^0.19.2+4
   flutter:
     sdk: flutter
+  # Pool's sounds (ADR-0015).
+  flutter_soloud: ^5.6.1
   # Pure-Dart Box2D port. Depended on directly so the headless Pool simulation
   # imports physics without any Flame dependency (ADR-0008). flame_forge2d wraps
   # this same package for the render layer.
@@ -58,6 +60,12 @@ dev_dependencies:
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
+# Pool's sounds are plain WAV files, so leave out the decoders for the rest.
+hooks:
+  user_defines:
+    flutter_soloud:
+      no_xiph_libs: true
+
 # The following section is specific to Flutter packages.
 flutter:
 
@@ -70,6 +78,7 @@ flutter:
   assets:
     - assets/coinflip/
     - assets/pool/
+    - assets/pool/sounds/
   shaders:
     - shaders/pool_ball.frag
 

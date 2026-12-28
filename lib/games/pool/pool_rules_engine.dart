@@ -238,6 +238,7 @@ class PoolRulesEngine {
           ? _currentPlayer
           : _currentPlayer.other;
       _winner = winner;
+      _pocketed.addAll(outcome.pocketed.where((id) => id != cueBall));
       _gamesWon.update(winner, (games) => games + 1, ifAbsent: () => 1);
       _lastFoul = foul;
       _ballInHand = false;

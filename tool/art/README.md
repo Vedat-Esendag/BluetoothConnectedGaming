@@ -11,7 +11,8 @@ PY=/tmp/art/bin/python
 # FONT is any bold sans serif. The current numbers are Inter Bold (OFL).
 $PY ball_textures.py FONT.ttf ../../assets/pool/numbers.png /tmp/balls
 
-$PY render_table.py /tmp/raw/table.png 90 32
+$PY sounds.py ../../assets/pool/sounds
+$PY render_table.py /tmp/raw/table.png 90 40
 $PY render_cue.py /tmp/raw/cue.png 90 64
 $PY render_scenes.py lobby /tmp/balls /tmp/raw/lobby.png 2.5 32
 $PY render_scenes.py rack  /tmp/balls /tmp/raw/rack.png 3 96

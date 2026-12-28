@@ -6,6 +6,7 @@ import 'package:bluetooth_connected_gaming/games/pool/pool_geometry.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_snapshot.dart';
 import 'package:bluetooth_connected_gaming/games/pool/pool_viewport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/shot_command.dart';
+import 'package:flutter/animation.dart';
 import 'package:flutter/painting.dart';
 
 /// Draws one frame of Pool. It only reads what it is given, so the look of the
@@ -18,6 +19,7 @@ class PoolPainter {
   final PoolArt _art;
 
   static const double _cuePullback = 3;
+  static const double _followThrough = 1.2;
   static const Color _guide = Color(0xF2FFFFFF);
 
   double get _ballRadius => PoolTable.ballRadius * _viewport.scale;
@@ -48,10 +50,9 @@ class PoolPainter {
   );
 
   /// The line of a shot up to its first contact, and the cue drawn back by its
-  /// power. An opponent's cue has no line: that is theirs to judge.
-  ///
-  /// [strikeProgress] runs from 0 to 1 as the released cue swings in, and on to
-  /// 2 as it follows through, after which nothing is drawn.
+  /// power. [strikeProgress] runs from 0 to 1 as the released cue swings in,
+  /// and on to 2 as it follows through and fades. [snapshot] must still have the
+  /// cue ball where it was struck. When [isOpponent], there is only the cue.
   void paintAim(
     PoolSnapshot snapshot,
     ShotCommand? aim, {
@@ -59,14 +60,14 @@ class PoolPainter {
     bool isOpponent = false,
   }) {
     if (aim == null) return;
+    if (isOpponent || strikeProgress > 1) {
+      final ball = snapshot.balls.first;
+      _paintCue(_viewport.toScreen(ball.x, ball.y), aim, strikeProgress);
+      return;
+    }
     final preview = AimPreview.trace(snapshot, aim.angle);
     if (preview == null) return;
     final start = _viewport.toScreen(preview.startX, preview.startY);
-    if (!isOpponent && strikeProgress < 1) _paintGuide(preview, start);
-    _paintCue(start, aim, 1 - strikeProgress.clamp(0.0, 1.0));
-  }
-
-  void _paintGuide(AimPreview preview, Offset start) {
     final end = _viewport.toScreen(preview.endX, preview.endY);
     final line = _line(_guide);
 
@@ -86,6 +87,7 @@ class PoolPainter {
       );
       _canvas.drawLine(ahead(3.4), ahead(8), line);
     }
+    _paintCue(start, aim, strikeProgress);
   }
 
   Offset _screen(Offset table) => _viewport.toScreen(table.dx, table.dy);
@@ -96,18 +98,23 @@ class PoolPainter {
     ..strokeCap = StrokeCap.round
     ..strokeWidth = 2;
 
-  void _paintCue(Offset ball, ShotCommand aim, double drawnBack) {
+  void _paintCue(Offset ball, ShotCommand aim, double strikeProgress) {
     // One table unit, in screen pixels, pointing back towards the shooter.
     final backwards =
         _viewport.toScreen(-math.cos(aim.angle), -math.sin(aim.angle)) -
         _viewport.toScreen(0, 0);
-    final gap =
-        PoolTable.ballRadius + (0.15 + aim.power * _cuePullback) * drawnBack;
+    // The cue speeds up all the way to the ball, then runs on and slows down.
+    final swing = strikeProgress.clamp(0.0, 1.0);
+    final after = (strikeProgress - 1).clamp(0.0, 1.0);
+    final drawnBack =
+        (0.15 + aim.power * _cuePullback) * (1 - swing * swing) -
+        _followThrough * aim.power * Curves.easeOut.transform(after);
     _art.paintCue(
       _canvas,
-      ball + backwards * gap,
+      ball + backwards * (PoolTable.ballRadius + drawnBack),
       backwards.direction,
       _viewport.scale,
+      opacity: 1 - after * after,
     );
   }
 

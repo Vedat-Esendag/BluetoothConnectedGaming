@@ -68,7 +68,7 @@ requirement, and the win condition. Deliberately still simplified:
 ### Nice to have
 - A third mini-game. The registry contract is proven by Coin Flip (#27), so
   this is now genuinely additive.
-- Delta compression for `state` frames, if the smoke test shows the 20 Hz full
+- Delta compression for `state` frames, if the smoke test shows the 30 Hz full
   snapshot is too heavy on a real link. Measure before optimising.
 
 ---

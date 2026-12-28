@@ -16,6 +16,10 @@ class PoolPlayback {
   /// more to be on their way.
   static const double _delay = 0.07;
 
+  /// How far behind to start after a silence. Less, so that a shot is seen
+  /// sooner; playback then runs slow until it is [_delay] behind.
+  static const double _openingDelay = 0.04;
+
   /// The most time a pair of frames is taken to span. The host goes quiet while
   /// nothing happens, and that wait is not to be played back.
   static const double _longestGap = 0.1;
@@ -33,7 +37,7 @@ class PoolPlayback {
     final newest = _waiting.isEmpty ? _last : _waiting.last;
     if (newest == null || frame.clock - newest.clock > _longestGap) {
       // The first news after a silence.
-      _now = frame.clock - _delay;
+      _now = frame.clock - _openingDelay;
     } else if (frame.clock < newest.clock) {
       // Only a host that started over does this.
       _waiting.clear();

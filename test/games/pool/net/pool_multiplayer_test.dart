@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:bluetooth_connected_gaming/core/peer_transport.dart';
 import 'package:bluetooth_connected_gaming/core/transport/peer_connection_transport.dart';
 import 'package:bluetooth_connected_gaming/games/pool/net/pool_net_codec.dart';
@@ -204,6 +206,63 @@ void main() {
         hasLength(1),
       );
       expect(clientGame.gameState, hostGame.gameState);
+    });
+
+    test('a match stays in step over a slow link that drops frames', () {
+      final host = PoolGame(mode: PoolMode.host, breaker: PoolPlayer.two);
+      final guest = PoolGame(mode: PoolMode.client);
+      final random = math.Random(4);
+      final toGuest = <(int, PoolFrame)>[];
+      final toHost = <(int, PoolRequest)>[];
+      var tick = 0;
+      var sent = 0;
+      // Between 50 and 100 ms each way, always in order.
+      int arrival() => tick + 3 + random.nextInt(4);
+      PoolFrame? last;
+      host.onFrame = (frame) {
+        final isKey =
+            last?.gameState != frame.gameState || last?.moving != frame.moving;
+        if (!isKey && (tick.isOdd || random.nextInt(6) == 0)) return;
+        last = frame;
+        sent++;
+        toGuest.add((arrival(), decodePoolFrame(encodePoolFrame(frame))!));
+      };
+      guest.onRequest = (request) => toHost.add((
+        arrival(),
+        decodePoolRequest(encodePoolRequest(request))!,
+      ));
+      void step() {
+        tick++;
+        while (toGuest.isNotEmpty && toGuest.first.$1 <= tick) {
+          guest.applyRemoteFrame(toGuest.removeAt(0).$2);
+        }
+        while (toHost.isNotEmpty && toHost.first.$1 <= tick) {
+          host.applyRemoteRequest(toHost.removeAt(0).$2);
+        }
+        _tick(<PoolGame>[host, guest]);
+      }
+
+      for (var shot = 0; shot < 12 && !host.gameState.isGameOver; shot++) {
+        for (var i = 0; i < 30; i++) {
+          step();
+        }
+        expect(guest.gameState, host.gameState);
+        final shooter = host.canShoot ? host : guest;
+        expect(shooter.canShoot, isTrue, reason: 'shot $shot');
+        expect(host.canShoot && guest.canShoot, isFalse);
+        shooter
+          ..turnAim(random.nextDouble() * 0.1)
+          ..power = 0.5
+          ..strike();
+        for (var i = 0; i < 30; i++) {
+          step();
+        }
+        expect(host.isMoving, isTrue, reason: 'shot $shot was lost');
+        while (host.isMoving) {
+          step();
+        }
+      }
+      expect(sent, greaterThan(100));
     });
 
     test('balls glide between frames instead of jumping', () {

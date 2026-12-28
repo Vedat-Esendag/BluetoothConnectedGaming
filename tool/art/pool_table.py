@@ -16,7 +16,7 @@ POCKETS = [(-0.17, 0.17, 0.66), (10.17, 0.17, 0.66), (-0.17, -20.17, 0.66), (10.
 
 def _cushion(start, end, along, edge, outward, gap_start, gap_end, m):
     # Cross-section: distance from the playing edge, height.
-    profile = [(0, 0.34), (0.02, 0.40), (0.07, 0.425), (CUSHION + 0.02, 0.47), (CUSHION + 0.02, 0), (0.12, 0), (0.04, 0.28)]
+    profile = [(0, 0.30), (0.02, 0.35), (0.07, 0.38), (CUSHION + 0.02, 0.49), (CUSHION + 0.02, 0), (0.12, 0), (0.04, 0.28)]
     vertices = []
     for origin, sign, gap in ((start, 1, gap_start), (end, -1, gap_end)):
         for d, z in profile:
@@ -37,18 +37,66 @@ def _cushion(start, end, along, edge, outward, gap_start, gap_end, m):
 
 
 def _floor():
-    m = material("floor", "#936540", 0.45)
+    """Dark oak boards, each with its own tone and grain."""
+    m = material("floor", "#5b4636", 0.42, coat=0.15)
     nodes, links = m.node_tree.nodes, m.node_tree.links
-    brick, coords, mapping = nodes.new("ShaderNodeTexBrick"), nodes.new("ShaderNodeTexCoord"), nodes.new("ShaderNodeMapping")
-    mapping.inputs["Rotation"].default_value = (0, 0, math.pi / 2)
-    for key, value in {"Scale": 0.35, "Mortar Size": 0.006, "Brick Width": 4, "Row Height": 0.6}.items():
+    shader, coords = nodes["Principled BSDF"], nodes.new("ShaderNodeTexCoord")
+
+    def mapped(scale, turn=0):
+        mapping = nodes.new("ShaderNodeMapping")
+        mapping.inputs["Rotation"].default_value = (0, 0, turn)
+        mapping.inputs["Scale"].default_value = scale
+        links.new(coords.outputs["Object"], mapping.inputs[0])
+        return mapping.outputs[0]
+
+    brick = nodes.new("ShaderNodeTexBrick")
+    brick.offset, brick.offset_frequency = 0.37, 2
+    for key, value in {"Scale": 1, "Mortar Size": 0.012, "Mortar Smooth": 0.3, "Brick Width": 11, "Row Height": 1.15}.items():
         brick.inputs[key].default_value = value
-    for key, value in {"Color1": "#a9794f", "Color2": "#936540", "Mortar": "#3a2415"}.items():
+    for key, value in {"Color1": "#6b5442", "Color2": "#4d3a2c", "Mortar": "#1c140f"}.items():
         brick.inputs[key].default_value = linear(value)
-    links.new(coords.outputs["Object"], mapping.inputs[0])
-    links.new(mapping.outputs[0], brick.inputs["Vector"])
-    links.new(brick.outputs[0], nodes["Principled BSDF"].inputs["Base Color"])
-    box(-60, 70, -80, 60, -9.2, -9, m)
+    links.new(mapped((1, 1, 1), math.pi / 2), brick.inputs["Vector"])
+
+    grain = nodes.new("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value, grain.inputs["Detail"].default_value = 1.6, 10
+    grain.inputs["Distortion"].default_value = 0.6
+    links.new(mapped((5, 0.28, 1)), grain.inputs["Vector"])
+    ramp = nodes.new("ShaderNodeValToRGB")
+    for stop, position, shade in zip(ramp.color_ramp.elements, (0.3, 0.72), (0.55, 1.15)):
+        stop.position, stop.color = position, (shade, shade, shade, 1)
+    links.new(grain.outputs[0], ramp.inputs[0])
+    mix = nodes.new("ShaderNodeVectorMath")
+    mix.operation = "MULTIPLY"
+    links.new(brick.outputs[0], mix.inputs[0])
+    links.new(ramp.outputs[0], mix.inputs[1])
+    links.new(mix.outputs[0], shader.inputs["Base Color"])
+    box(-40, 50, -60, 40, -3.2, -3, m)
+
+
+def _outline(m, radius=0.95):
+    """A solid whose sides are the rounded outer edge of the table."""
+    w, corners = RAIL_WIDTH, []
+    for x, y, start in ((10 + w, w, 0), (-w, w, 90), (-w, -20 - w, 180), (10 + w, -20 - w, 270)):
+        cx, cy = x - math.copysign(radius, x - 5), y - math.copysign(radius, y + 10)
+        for i in range(25):
+            a = math.radians(start + i * 90 / 24)
+            corners.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
+    n = len(corners)
+    vertices = [(x, y, z) for z in (-4, 4) for x, y in corners]
+    faces = [tuple(range(n))[::-1], tuple(range(n, 2 * n))] + [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)]
+    return mesh(vertices, faces, m)
+
+
+def _castings(m):
+    """Satin black metal round the pockets, a little proud of the wood."""
+    w, c, reach, low, top = RAIL_WIDTH, CUSHION, 1.02, 0.3, RAIL_TOP + 0.035
+    parts = [
+        box(*x, *y, low, top, m)
+        for x in ((-w - 1, reach), (10 - reach, 11 + w))
+        for y in ((-reach, w + 1), (-21 - w, -20 + reach))
+    ]
+    parts += [box(*x, -10.92, -9.08, low, top, m) for x in ((-w - 1, 0), (10, 11 + w))]
+    return parts
 
 
 def build():
@@ -76,10 +124,17 @@ def build():
     for edge, outward in ((0, -1), (10, 1)):
         cushions.append(_cushion(-20, -10, "y", edge, outward, corner, side, cushion_cloth))
         cushions.append(_cushion(-10, 0, "y", edge, outward, side, corner, cushion_cloth))
+    castings = _castings(material("casting", "#2b2a29", 0.38, 0.6, coat=0.2))
+    outline = _outline(cloth)
+    inside = box(-c, 10 + c, -20 - c, c, -3, 4, cloth)
+    for part in (*rails, *castings):
+        cut(part, outline, keep_inside=True)
+    for part in castings:
+        cut(part, inside)
     playing_area = box(-0.02, 10.02, -20.02, 0.02, -3, 4, cloth)
     for x, y, r in POCKETS:
         hole = cylinder(x, y, -3, 3, r, cloth)
-        for part in [slab, *rails, *cushions]:
+        for part in [slab, *rails, *cushions, *castings]:
             cut(part, hole)
         # A leather bucket narrowing to a dark drop, so the wall catches light.
         throat = [(r + 0.02, -0.02), (r - 0.01, -0.10), (r - 0.07, -0.45), (r - 0.17, -0.95), (r - 0.24, -1.5)]
@@ -96,17 +151,25 @@ def build():
                 part.modifiers.new("solid", "SOLIDIFY").thickness = 0.03
             cut(part, playing_area)
     for rail in rails:
-        bevel(rail, 0.07, 4)
+        bevel(rail, 0.13, 5)
+    for casting in castings:
+        bevel(casting, 0.035, 3)
 
     for t in (2.5, 5, 7.5):
-        spots = [(t, 0.9), (t, -20.9)] + [(x, y) for x in (-0.9, 10.9) for y in (-t, -10 - t)]
-        for x, y in spots:
-            cylinder(x, y, RAIL_TOP - 0.02, RAIL_TOP + 0.004, 0.06, pearl, vertices=32)
+        ends = [(t, 0.88), (t, -20.88)]
+        sides = [(x, y) for x in (-0.88, 10.88) for y in (-t, -10 - t)]
+        for x, y in ends + sides:
+            inlay = cylinder(x, y, RAIL_TOP - 0.02, RAIL_TOP + 0.004, 0.1, pearl, vertices=4)
+            inlay.scale = (1.5, 0.75, 1) if (x, y) in ends else (0.75, 1.5, 1)
+    cylinder(5, -5, -0.01, 0.002, 0.07, material("spot", "#0d2f45", 0.9), vertices=48)
     _floor()
     for y in (-4, -10, -16):
-        lamp((5, y, 13), (3.2, 4.6), 1500)
-    # Lights the floor only: it hangs below the table top.
-    lamp((5, -10, -2), (60, 70), 4500)
+        lamp((5, y, 13), (3.2, 4.6), 1300)
+    # The rest of the room: soft light from one side, which gives the cushions
+    # and the table itself a shadow on the same side as the balls'. Kept out of
+    # reflections, or it glares on the boards.
+    room = lamp((-9, 6, 22), (12, 12), 5200, (5, -10, 0), "#e8eeff")
+    room.visible_glossy = False
 
 
 def cue(tip, back, elevation=3.5, length=12.2):

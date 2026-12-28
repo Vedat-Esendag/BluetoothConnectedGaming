@@ -33,7 +33,7 @@ class PoolArt {
   }
 
   /// The floor round the table, for wherever the picture does not reach.
-  static const Color floor = Color(0xFF5E3D1E);
+  static const Color floor = Color(0xFF493424);
 
   /// What the pictures cover, in table units. The table's is upright.
   static const Size _tableSize = Size(22, 32);
@@ -89,8 +89,20 @@ class PoolArt {
 
   /// The cue and its shadow, with the tip at [tip] and the butt towards
   /// [direction], in radians.
-  void paintCue(Canvas canvas, Offset tip, double direction, double scale) {
+  void paintCue(
+    Canvas canvas,
+    Offset tip,
+    double direction,
+    double scale, {
+    double opacity = 1,
+  }) {
     final butt = Offset.fromDirection(direction, _cueSize.width * scale);
+    if (opacity < 1) {
+      canvas.saveLayer(
+        Rect.fromPoints(tip, tip + butt).inflate(scale),
+        Paint()..color = Color.fromRGBO(0, 0, 0, opacity),
+      );
+    }
     canvas
       // The butt is held higher than the tip, so its shadow falls further off.
       ..drawLine(
@@ -115,6 +127,7 @@ class PoolArt {
       ),
     );
     canvas.restore();
+    if (opacity < 1) canvas.restore();
   }
 
   /// The soft shadow under a ball at [center].

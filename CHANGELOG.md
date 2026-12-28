@@ -7,19 +7,36 @@ All notable changes to this project are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Finer Pool controls (ADR-0016): dragging the table turns the cue, more finely
+  the slower the finger goes, tapping points it, and a separate bar sets the
+  power. The cue starts each turn on a ball the player may hit.
+- Pool pockets with real openings and jaws: balls can rattle and stay out, and
+  one rolling along the rail passes the side pocket.
+- Each Pool player sees the other aim, draw back, shoot and carry the cue ball.
+- The breaker may place the cue ball behind the head string, two phones toss for
+  the first break, and games won are counted across rematches.
+- Sounds for the cue, ball hits, cushions and pockets, as loud as each contact
+  was hard, with a tap from the phone for the stronger ones (ADR-0015).
+- Holding Pool's tip control shows a large cue ball above the finger, with finer
+  control than the small one.
+- A cue that speeds up into the ball, follows through and fades.
+- A richer Pool table: rounded corners, metal round the pockets, a foot spot,
+  shadows under the cushions and a dark oak floor.
+- Potted balls leave an empty place in a player's row, so the rest stay put.
 - Pool looks real (ADR-0014): a rendered table with cloth, walnut rails and deep
   pockets, polished balls whose numbers and stripes roll as they move, balls
   that drop into the pockets, and a cue with its own shadow.
 - Pool shows both players' remaining balls, the power of the shot being lined
   up, a hint for the first shot, a ring round a cue ball that may be moved, and
   a Leave button that asks before ending a live match.
-- The balls glide on the guest's phone instead of stepping 20 times a second.
+- The balls travel evenly on the guest's phone, however unevenly the radio
+  delivers them.
 - Realistic Pool physics (ADR-0013): balls and table to the scale of a 7-foot
   bar table, balls that skid before they roll, follow, draw and side spin,
   cushions with their own bounce, and a break that opens the rack.
 - Pool shot controls: an aim line with a ghost ball, a cue that draws back with
   power, a choice of where to strike the cue ball, and a dead zone so a stray
-  touch never shoots and dragging back cancels.
+  touch never shoots and pushing the cue home cancels.
 - Ball in hand: after a foul the next player drags the cue ball to any clear
   spot, on either phone.
 - Both Pool players now see their group, the balls they have left, what the last
@@ -41,7 +58,7 @@ All notable changes to this project are documented here. Format follows
 - `LoopbackPeerConnection` (#11) in `test/support/`: two peers in-process at a
   20-byte chunk size, so the whole stack above the radio is testable in CI.
 - Pool multiplayer (#14, #20, #21, #23): the host simulates and broadcasts at
-  20 Hz, the client renders and sends shots, turn state gates both devices'
+  up to 30 Hz, the client renders and sends shots, turn state gates both devices'
   controls, and the winner card names the players.
 - Real 8-ball rules (#22): group assignment on the first legal pot,
   first-contact and rail fouls observed by a forge2d contact listener, and a

@@ -111,6 +111,9 @@ class PoolGame extends FlameGame {
   double _accumulator = 0;
   ShotCommand? _pendingShot;
   bool _settling = false;
+
+  /// Whether balls were moving in the last frame shown. Client only.
+  bool _hostIsMoving = false;
   PoolPlayer _breaker;
   double? _resyncIn;
   PoolHits _hits = (ball: 0, cushion: 0);
@@ -369,10 +372,15 @@ class PoolGame extends FlameGame {
       _opponentCue = null;
     }
 
+    // The host refused the shot being swung at.
+    if (!frame.moving && (_stroke?.isSwinging ?? false) && cue == null) {
+      _stroke = null;
+    }
+
     _lastSnapshot = frame.snapshot;
     // The host owns "is the table still moving": a client that guessed would
     // re-enable its own controls a frame early.
-    _settling = frame.moving;
+    _settling = _hostIsMoving = frame.moving;
     if (stateNotifier.value != frame.gameState) {
       stateNotifier.value = frame.gameState;
     }
@@ -452,7 +460,11 @@ class PoolGame extends FlameGame {
     final stroke = _stroke;
     if (stroke == null) return;
     final wasSwinging = stroke.isSwinging;
-    stroke.advance(dt);
+    // A shot sent to the host waits just short of the ball, so that the ball
+    // moves off as the cue lands and not a moment later.
+    final isWaiting =
+        mode == PoolMode.client && !stroke.isOpponent && !_hostIsMoving;
+    stroke.advance(dt, isWaiting: isWaiting);
     if (stroke.isOver) _stroke = null;
     if (!wasSwinging || stroke.isSwinging) return;
     _raise(PoolTableEventKind.cueStrike, stroke.shot.power);
@@ -615,6 +627,9 @@ class _Stroke {
   static const double _swing = 0.07;
   static const double _followThrough = 0.25;
 
+  /// Where a swing pauses for the host.
+  static const double _nearlyThere = 0.9;
+
   final ShotCommand shot;
 
   /// The table as it was when the cue was let go.
@@ -628,8 +643,9 @@ class _Stroke {
   bool get isSwinging => progress < 1;
   bool get isOver => progress >= 2;
 
-  void advance(double dt) => progress = isSwinging
-      ? math.min(1, progress + dt / _swing)
+  /// Move on by [dt] seconds, but not reach the ball while [isWaiting].
+  void advance(double dt, {bool isWaiting = false}) => progress = isSwinging
+      ? math.min(isWaiting ? _nearlyThere : 1, progress + dt / _swing)
       : progress + dt / _followThrough;
 }
 
